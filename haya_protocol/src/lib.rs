@@ -871,6 +871,8 @@ fn hcap_fix(len: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
     use crate::clientbound::login::LoginFinished;
     use crate::profile::{GameProfileRef, PropertyMapRef};

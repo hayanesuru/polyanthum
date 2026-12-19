@@ -504,6 +504,7 @@ fn handle_read(
                         ext: &mut nw.ext,
                         user_data,
                         threshold: nw.c.network_compression_threshold,
+                        prevent_proxy_connections: nw.c.prevent_proxy_connections,
                     };
                     match conn2.recv.read(s, &mut nw.decompressor, h) {
                         Ok(_) => {}
@@ -514,7 +515,6 @@ fn handle_read(
                     };
                     if let Some(k) = secret_key {
                         conn2.recv.enable_encryption(k);
-                        conn2.send.enable_encryption(k);
                     }
                     if enable_compress {
                         conn2.recv.enable_compress();

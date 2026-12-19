@@ -5,10 +5,12 @@ use crate::signal::{running, stop};
 use alloc::collections::VecDeque;
 use alloc::sync::{Arc, Weak};
 use core::time::Duration;
+use http::Uri;
+use http::uri::Scheme;
 use io_uring::squeue::{Entry, Flags};
 use io_uring::types::Fd;
 use io_uring::{IoUring, SubmissionQueue, opcode, squeue};
-use std::io::Error;
+use std::io::{Error, ErrorKind};
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use ureq::Agent;
@@ -33,7 +35,7 @@ unsafe fn op(
 pub struct HttpClient {
     ring: IoUring,
     agent: Agent,
-    has_joined: Box<str>,
+    has_joined: Uri,
     recv: Receiver<Task>,
     backlog: VecDeque<squeue::Entry>,
 }
@@ -51,6 +53,7 @@ pub enum Task {
 pub struct HasJoined {
     pub username: Box<str>,
     pub server_id: Box<str>,
+    pub prevent_proxy_connections: Option<Box<str>>,
     pub fd: Fd,
     pub user_data: u64,
     pub cb: Weak<OnceLock<HasJoinedCallback>>,
@@ -58,7 +61,7 @@ pub struct HasJoined {
 }
 
 impl HttpClient {
-    pub fn new(has_joined: Box<str>, recv: Receiver<Task>) -> std::io::Result<Self> {
+    pub fn new(session_server: &str, recv: Receiver<Task>) -> std::io::Result<Self> {
         let agent = Agent::new_with_config(
             Agent::config_builder()
                 .tls_config(
@@ -71,6 +74,15 @@ impl HttpClient {
                 .timeout_global(Some(Duration::from_secs(10)))
                 .build(),
         );
+        let has_joined = match Uri::builder()
+            .authority(session_server)
+            .scheme(Scheme::HTTPS)
+            .path_and_query("/session/minecraft/hasJoined")
+            .build()
+        {
+            Ok(x) => x,
+            Err(_) => return Err(Error::new(ErrorKind::InvalidInput, "invalid uri")),
+        };
         Ok(Self {
             ring: IoUring::builder().build(16)?,
             agent,
@@ -139,6 +151,7 @@ impl HttpClient {
         HasJoined {
             username,
             server_id,
+            prevent_proxy_connections,
             fd,
             user_data,
             cb,
@@ -146,17 +159,22 @@ impl HttpClient {
         }: HasJoined,
     ) {
         let res = if cb.upgrade().is_some() {
-            let query = vec![("username", &*username), ("serverId", &*server_id)];
             let x = self
                 .agent
-                .get(&*self.has_joined)
-                .query_pairs(query)
+                .get(&self.has_joined)
                 .version(ureq::http::Version::HTTP_11)
                 .header(http::header::ACCEPT_CHARSET, "UTF-8")
                 .header(http::header::USER_AGENT, "polyanthum/0.0.0")
-                .header(http::header::ACCEPT, "application/json")
-                .call();
-            match on_has_joined(x) {
+                .header(http::header::ACCEPT, "application/json");
+            let y = match prevent_proxy_connections.as_ref() {
+                Some(ip) => x.query_pairs([
+                    ("username", &*username),
+                    ("serverId", &*server_id),
+                    ("ip", ip),
+                ]),
+                None => x.query_pairs([("username", &*username), ("serverId", &*server_id)]),
+            };
+            match on_has_joined(y.call()) {
                 Ok(s) => (Some(s), 0),
                 Err(e) => (None, e),
             }

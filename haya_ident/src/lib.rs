@@ -184,6 +184,7 @@ impl<'a> Read<'a> for TagKey<'a> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
     use alloc::vec::Vec;
     use mser::write_unchecked;

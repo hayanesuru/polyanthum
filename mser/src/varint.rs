@@ -317,6 +317,7 @@ impl<'a> Read<'a> for V64 {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::V21MAX;
 

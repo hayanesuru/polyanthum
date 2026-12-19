@@ -611,6 +611,7 @@ const fn hash64(n: &[u8], seed: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
