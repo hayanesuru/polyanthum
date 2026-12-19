@@ -61,7 +61,7 @@ pub struct HasJoined {
 }
 
 impl HttpClient {
-    pub fn new(session_server: Box<str>, recv: Receiver<Task>) -> std::io::Result<Self> {
+    pub fn new(session_server: &str, recv: Receiver<Task>) -> std::io::Result<Self> {
         let agent = Agent::new_with_config(
             Agent::config_builder()
                 .tls_config(
@@ -75,7 +75,7 @@ impl HttpClient {
                 .build(),
         );
         let has_joined = match Uri::builder()
-            .authority(&*session_server)
+            .authority(session_server)
             .scheme(Scheme::HTTPS)
             .path_and_query("/session/minecraft/hasJoined")
             .build()

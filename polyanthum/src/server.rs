@@ -51,15 +51,15 @@ pub fn init(config: Config) -> std::io::Result<Server> {
     let (send, recv) = mpsc::channel();
     let http = std::thread::Builder::new()
         .name("http_client".to_owned())
-        .spawn(move || {
-            match HttpClient::new("sessionserver.mojang.com".to_owned().into_boxed_str(), recv) {
+        .spawn(
+            move || match HttpClient::new("sessionserver.mojang.com", recv) {
                 Ok(x) => x.run(),
                 Err(e) => {
                     error!("{e}");
                     stop();
                 }
-            }
-        })?;
+            },
+        )?;
     let net = std::thread::Builder::new()
         .name("net".to_owned())
         .spawn(move || match NetworkHandler::new(config, send) {
