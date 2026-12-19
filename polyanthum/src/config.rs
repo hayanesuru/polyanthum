@@ -12,6 +12,7 @@ pub struct Config {
     pub max_players: u32,
     pub motd: Box<str>,
     pub online_mode: bool,
+    pub prevent_proxy_connections: bool,
     pub network_compression_level: i32,
     pub network_compression_threshold: i32,
 }
@@ -81,7 +82,16 @@ pub fn init(args: Args) -> Result<Config, Error> {
         },
         None => false,
     };
-
+    let prevent_proxy_connections = match conf.get("prevent-proxy-connections") {
+        Some(x) => match x.parse() {
+            Ok(y) => y,
+            Err(err) => {
+                error!("parse error: prevent-proxy-connections {x} {err}");
+                return e;
+            }
+        },
+        None => false,
+    };
     let network_compression_level = match conf.get("network-compression-level") {
         Some(x) => match x.parse() {
             Ok(y) => y,
@@ -108,6 +118,7 @@ pub fn init(args: Args) -> Result<Config, Error> {
         max_players,
         motd,
         online_mode,
+        prevent_proxy_connections,
         network_compression_level,
         network_compression_threshold,
     })

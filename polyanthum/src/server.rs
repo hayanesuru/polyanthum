@@ -52,12 +52,7 @@ pub fn init(config: Config) -> std::io::Result<Server> {
     let http = std::thread::Builder::new()
         .name("http_client".to_owned())
         .spawn(move || {
-            match HttpClient::new(
-                "https://sessionserver.mojang.com/session/minecraft/hasJoined"
-                    .to_owned()
-                    .into_boxed_str(),
-                recv,
-            ) {
+            match HttpClient::new("sessionserver.mojang.com".to_owned().into_boxed_str(), recv) {
                 Ok(x) => x.run(),
                 Err(e) => {
                     error!("{e}");

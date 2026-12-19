@@ -8,6 +8,7 @@ pub struct HasJoined {
     pub id: Uuid,
     pub name: StringTag,
     pub properties: PropertyMap,
+    #[allow(dead_code)]
     pub profile_actions: Vec<StringTag>,
 }
 

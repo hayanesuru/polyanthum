@@ -29,6 +29,7 @@ pub struct Handler<'a> {
     pub http: &'a mpsc::Sender<Task>,
     pub online_mode: bool,
     pub threshold: i32,
+    pub prevent_proxy_connections: bool,
     pub fd: Fd,
     pub ext: &'a mut Slab<(u64, ExtOp)>,
     pub user_data: u64,
@@ -189,6 +190,7 @@ impl LoginHandler for Handler<'_> {
                 return;
             }
         };
+        self.w.w.enable_encryption(secret_key);
         *self.secret_key = Some(secret_key);
         let mut h = Sha1::new();
         h.update(secret_key.as_slice());
@@ -207,6 +209,17 @@ impl LoginHandler for Handler<'_> {
             user_data: op,
             cb: Arc::downgrade(&cb),
             id: self.conn.unique_id,
+            prevent_proxy_connections: if self.prevent_proxy_connections {
+                Some(
+                    match self.conn.ip.to_ipv4_mapped() {
+                        Some(x) => x.to_string(),
+                        None => self.conn.ip.to_string(),
+                    }
+                    .into_boxed_str(),
+                )
+            } else {
+                None
+            },
         }));
         self.conn.state = match x {
             Ok(_) => {
