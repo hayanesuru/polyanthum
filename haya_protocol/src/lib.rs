@@ -180,6 +180,7 @@ pub enum HolderSet<'a, T> {
 }
 
 impl<'a, T: Read<'a>> Read<'a> for HolderSet<'a, T> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         let len = V32::read(buf)?.0;
         if len == 0 {
@@ -197,6 +198,7 @@ impl<'a, T: Read<'a>> Read<'a> for HolderSet<'a, T> {
 }
 
 impl<T: Write> Write for HolderSet<'_, T> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         match self {
             Self::Named(name) => unsafe {
@@ -212,6 +214,7 @@ impl<T: Write> Write for HolderSet<'_, T> {
         }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         match self {
             Self::Named(name) => V32(0).len_s() + name.len_s(),

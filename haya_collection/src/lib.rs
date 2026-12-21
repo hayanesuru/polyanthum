@@ -68,6 +68,7 @@ impl<'a, T: 'a, const MAX: usize> List<'a, T, MAX> {
 }
 
 impl<'a, T: Write + 'a, const MAX: usize> Write for List<'a, T, MAX> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             let x = self.as_slice();
@@ -78,6 +79,7 @@ impl<'a, T: Write + 'a, const MAX: usize> Write for List<'a, T, MAX> {
         }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         let x = self.as_slice();
         let mut len = V21(x.len() as u32).len_s();
@@ -98,6 +100,7 @@ pub fn capacity_fix<T>(len: usize) -> Vec<T> {
 }
 
 impl<'a, T: Read<'a>, const MAX: usize> Read<'a> for List<'a, T, MAX> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         let len = read_v21_len(buf, MAX)?;
         let mut vec = capacity_fix(len);
@@ -112,6 +115,7 @@ impl<'a, T: Read<'a>, const MAX: usize> Read<'a> for List<'a, T, MAX> {
 pub struct Map<'a, K: 'a, V: 'a, const MAX: usize = { usize::MAX }>(pub List<'a, (K, V), MAX>);
 
 impl<'a, K: Write + 'a, V: Write + 'a, const MAX: usize> Write for Map<'a, K, V, MAX> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             let x = self.0.as_slice();
@@ -123,6 +127,7 @@ impl<'a, K: Write + 'a, V: Write + 'a, const MAX: usize> Write for Map<'a, K, V,
         }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         let x = self.0.as_slice();
         let mut len = V21(x.len() as u32).len_s();
@@ -135,6 +140,7 @@ impl<'a, K: Write + 'a, V: Write + 'a, const MAX: usize> Write for Map<'a, K, V,
 }
 
 impl<'a, K: Read<'a>, V: Read<'a>, const MAX: usize> Read<'a> for Map<'a, K, V, MAX> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         let len = read_v21_len(buf, MAX)?;
         let mut vec = capacity_fix(len);
@@ -163,16 +169,19 @@ impl<'a, T> AsRef<T> for Cow<'a, T> {
 }
 
 impl<'a, T: Write> Write for Cow<'a, T> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe { self.as_ref().write(w) }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         self.as_ref().len_s()
     }
 }
 
 impl<'a, T: Read<'a>> Read<'a> for Cow<'a, T> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         Ok(Self::Owned(Box::new(T::read(buf)?)))
     }

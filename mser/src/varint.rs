@@ -43,7 +43,6 @@ impl<'a> Read<'a> for V21 {
 }
 
 impl Write for V21 {
-    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             let n = self.0;
@@ -57,7 +56,6 @@ impl Write for V21 {
         }
     }
 
-    #[inline]
     fn len_s(&self) -> usize {
         let n = self.0;
         if n & 0xFFFFFF80 == 0 {
@@ -85,7 +83,6 @@ impl V32 {
 }
 
 impl Write for V32 {
-    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             let n = self.0;
@@ -114,7 +111,6 @@ impl Write for V32 {
         }
     }
 
-    #[inline]
     fn len_s(&self) -> usize {
         let n = self.0;
         if n & 0xFFFFFF80 == 0 {
