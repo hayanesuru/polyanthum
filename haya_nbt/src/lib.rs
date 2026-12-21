@@ -575,11 +575,13 @@ fn write_tag(w: &mut Writer, next: WriteEntry) {
                     Some((x, y)) => {
                         x.0.write(w);
                         match &x.1 {
-                            Tag::List(ListTag::Compound(cl)) => {
+                            Tag::List(list @ ListTag::Compound(cl)) => {
+                                list.list_info().write(w);
                                 blocks.push(WriteEntry::Compound(y));
                                 WriteEntry::ListCompound(cl)
                             }
-                            Tag::List(ListTag::List(ll)) => {
+                            Tag::List(list @ ListTag::List(ll)) => {
+                                list.list_info().write(w);
                                 blocks.push(WriteEntry::Compound(y));
                                 WriteEntry::ListList(ll)
                             }
@@ -618,13 +620,14 @@ fn write_tag(w: &mut Writer, next: WriteEntry) {
                 }
                 WriteEntry::ListList(lists) => {
                     if let Some((x, y)) = lists.split_first() {
-                        x.list_info().write(w);
                         match x {
                             ListTag::List(tag) => {
+                                x.list_info().write(w);
                                 blocks.push(WriteEntry::ListList(y));
                                 WriteEntry::ListList(tag)
                             }
                             ListTag::Compound(tag) => {
+                                x.list_info().write(w);
                                 blocks.push(WriteEntry::ListList(y));
                                 WriteEntry::ListCompound(tag)
                             }
@@ -658,11 +661,13 @@ fn len_tag(next: WriteEntry) -> usize {
                     Some((x, y)) => {
                         w += x.0.len_s();
                         match &x.1 {
-                            Tag::List(ListTag::Compound(cl)) => {
+                            Tag::List(list @ ListTag::Compound(cl)) => {
+                                w += list.list_info().len_s();
                                 blocks.push(WriteEntry::Compound(y));
                                 WriteEntry::ListCompound(cl)
                             }
-                            Tag::List(ListTag::List(ll)) => {
+                            Tag::List(list @ ListTag::List(ll)) => {
+                                w += list.list_info().len_s();
                                 blocks.push(WriteEntry::Compound(y));
                                 WriteEntry::ListList(ll)
                             }
@@ -701,13 +706,14 @@ fn len_tag(next: WriteEntry) -> usize {
                 }
                 WriteEntry::ListList(lists) => {
                     if let Some((x, y)) = lists.split_first() {
-                        w += x.list_info().len_s();
                         match x {
                             ListTag::List(tag) => {
+                                w += x.list_info().len_s();
                                 blocks.push(WriteEntry::ListList(y));
                                 WriteEntry::ListList(tag)
                             }
                             ListTag::Compound(tag) => {
+                                w += x.list_info().len_s();
                                 blocks.push(WriteEntry::ListList(y));
                                 WriteEntry::ListCompound(tag)
                             }
@@ -804,30 +810,40 @@ impl Write for Tag {
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             self.id().write(w);
-            write_tag(
-                w,
-                match self {
-                    Self::List(ListTag::Compound(cl)) => WriteEntry::ListCompound(cl),
-                    Self::List(ListTag::List(ll)) => WriteEntry::ListList(ll),
-                    Self::List(list) => {
-                        write_list_no_rec(w, list);
-                        return;
-                    }
-                    Self::Compound(c) => WriteEntry::Compound(c.0.as_slice()),
-                    t => {
-                        write_no_rec(w, t);
-                        return;
-                    }
-                },
-            );
+            let e = match self {
+                Self::List(list @ ListTag::Compound(cl)) => {
+                    list.list_info().write(w);
+                    WriteEntry::ListCompound(cl)
+                }
+                Self::List(list @ ListTag::List(ll)) => {
+                    list.list_info().write(w);
+                    WriteEntry::ListList(ll)
+                }
+                Self::List(list) => {
+                    write_list_no_rec(w, list);
+                    return;
+                }
+                Self::Compound(c) => WriteEntry::Compound(c.0.as_slice()),
+                t => {
+                    write_no_rec(w, t);
+                    return;
+                }
+            };
+            write_tag(w, e);
         }
     }
 
     fn len_s(&self) -> usize {
-        let id = self.id().len_s();
+        let mut id = self.id().len_s();
         let e = match self {
-            Self::List(ListTag::Compound(cl)) => WriteEntry::ListCompound(cl),
-            Self::List(ListTag::List(ll)) => WriteEntry::ListList(ll),
+            Self::List(list @ ListTag::Compound(cl)) => {
+                id += list.list_info().len_s();
+                WriteEntry::ListCompound(cl)
+            }
+            Self::List(list @ ListTag::List(ll)) => {
+                id += list.list_info().len_s();
+                WriteEntry::ListList(ll)
+            }
             Self::List(list) => {
                 return id + len_list_no_rec(list);
             }
@@ -1045,6 +1061,44 @@ mod tests {
 
     fn s(n: &str) -> StringTag {
         StringTag::from_utf8(n)
+    }
+
+    #[track_caller]
+    fn round_trip(tag: Tag) {
+        let mut buf = vec![0u8; tag.len_s()];
+        unsafe { mser::write_unchecked(buf.as_mut_ptr(), &tag) };
+        let mut r = Reader::new(&buf);
+        assert_eq!(Tag::read(&mut r).unwrap(), tag);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn test_list_round_trip() {
+        let compound = CompoundTag(vec![(s("k"), Tag::Int(1))]);
+        round_trip(Tag::List(ListTag::List(vec![])));
+        round_trip(Tag::List(ListTag::Compound(vec![])));
+        round_trip(Tag::List(ListTag::Compound(vec![compound.clone()])));
+        round_trip(Tag::List(ListTag::List(vec![
+            ListTag::Int(vec![1, 2]),
+            ListTag::List(vec![ListTag::String(vec![s("x")])]),
+            ListTag::Compound(vec![compound.clone()]),
+            ListTag::None,
+        ])));
+        round_trip(Tag::Compound(CompoundTag(vec![
+            (
+                s("a"),
+                Tag::List(ListTag::List(vec![ListTag::Byte(vec![1])])),
+            ),
+            (s("b"), Tag::List(ListTag::Compound(vec![compound]))),
+            (s("c"), Tag::List(ListTag::List(vec![]))),
+        ])));
+    }
+
+    #[test]
+    fn test_list_count_bounded() {
+        // Root list declaring 1000 child lists but containing only one.
+        let buf = [9, 9, 0, 0, 3, 232, 0, 0, 0, 0, 0];
+        assert!(Tag::read(&mut Reader::new(&buf)).is_err());
     }
 
     #[test]

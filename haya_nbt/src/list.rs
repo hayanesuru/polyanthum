@@ -233,7 +233,10 @@ impl ListInfo {
                 }
                 Ok(ListTag::String(list))
             }
-            TagType::List => Ok(ListTag::List(capacity_fix(len))),
+            TagType::List => {
+                n.ensure(len.checked_mul(5).ok_or(Error)?)?;
+                Ok(ListTag::List(capacity_fix(len)))
+            }
             TagType::Compound => Ok(ListTag::Compound(capacity_fix(len))),
             TagType::IntArray => {
                 n.ensure(len.checked_mul(4).ok_or(Error)?)?;
