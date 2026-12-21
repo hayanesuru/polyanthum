@@ -335,174 +335,110 @@ impl TagType {
 
 impl TagType {
     pub fn tag(self, n: &mut Reader) -> Result<Tag, Error> {
-        let t = match self.tag_no_rec(n)? {
-            Tag::List(ListTag::None) => {
-                let l = ListInfo::read(n)?;
-                match l.list_no_rec(n)? {
-                    ListTag::Compound(x) => ReadEntry::ListCompound(x, l.1),
-                    ListTag::List(x) => ReadEntry::ListList(x, 1),
-                    x => return Ok(Tag::List(x)),
-                }
-            }
-            Tag::Compound(c) => ReadEntry::Compound(c),
-            x => return Ok(x),
-        };
-        read_tag(n, t, 512)
+        match open(self.tag_no_rec(n)?, n)? {
+            Step::Open(frame) => read_tag(n, frame, 512),
+            Step::Done(tag) => Ok(tag),
+        }
     }
 }
 
-#[derive(Clone)]
 enum ReadEntry {
-    Compound(CompoundTag),
-    ListCompound(Vec<CompoundTag>, u32),
+    Compound(CompoundTag, Option<StringTag>),
+    Compounds(Vec<CompoundTag>, u32),
     ListList(Vec<ListTag>, u32),
 }
 
-fn read_tag(buf: &mut Reader, next: ReadEntry, max_depth: usize) -> Result<Tag, Error> {
-    let mut blocks = Vec::<ReadEntry>::with_capacity(4);
-    let mut names = Vec::<StringTag>::with_capacity(4);
-    blocks.push(next);
+enum Step {
+    Open(ReadEntry),
+    Done(Tag),
+}
+
+fn open(tag: Tag, buf: &mut Reader) -> Result<Step, Error> {
+    Ok(match tag {
+        Tag::Compound(c) => Step::Open(ReadEntry::Compound(c, None)),
+        Tag::List(ListTag::None) => {
+            let info = ListInfo::read(buf)?;
+            match info.list_no_rec(buf)? {
+                ListTag::Compound(v) => Step::Open(ReadEntry::Compounds(v, info.1)),
+                ListTag::List(v) => Step::Open(ReadEntry::ListList(v, info.1)),
+                list => Step::Done(Tag::List(list)),
+            }
+        }
+        tag => Step::Done(tag),
+    })
+}
+
+fn read_tag(buf: &mut Reader, mut top: ReadEntry, max_depth: usize) -> Result<Tag, Error> {
+    let mut parents = Vec::with_capacity(4);
     loop {
-        blocks.reserve(1);
-        names.reserve(1);
-        let next = match unsafe { blocks.pop().unwrap_unchecked() } {
-            ReadEntry::Compound(mut compound) => match TagType::read(buf)? {
-                TagType::End => match blocks.pop() {
-                    Some(ReadEntry::Compound(mut c)) => {
-                        let k = match names.pop() {
-                            Some(x) => x,
-                            None => return Err(Error),
-                        };
-                        c.push(k, Tag::Compound(compound));
-                        ReadEntry::Compound(c)
-                    }
-                    Some(ReadEntry::ListCompound(mut l, len)) => {
-                        l.push(compound);
-                        ReadEntry::ListCompound(l, len)
-                    }
-                    Some(ReadEntry::ListList(_, _)) => return Err(Error),
-                    None => return Ok(Tag::Compound(compound)),
-                },
+        let child = match &mut top {
+            ReadEntry::Compound(compound, key) => match TagType::read(buf)? {
+                TagType::End => None,
                 ty => {
                     let name = StringTag::read(buf)?;
-                    match ty.tag_no_rec(buf)? {
-                        Tag::Compound(c) => {
-                            names.push(name);
-                            blocks.push(ReadEntry::Compound(compound));
-                            ReadEntry::Compound(c)
+                    match open(ty.tag_no_rec(buf)?, buf)? {
+                        Step::Open(frame) => {
+                            *key = Some(name);
+                            Some(frame)
                         }
-                        Tag::List(ListTag::None) => {
-                            read_list1(buf, &mut blocks, &mut names, compound, name)?
-                        }
-                        t => {
-                            compound.push(name, t);
-                            ReadEntry::Compound(compound)
+                        Step::Done(tag) => {
+                            compound.push(name, tag);
+                            continue;
                         }
                     }
                 }
             },
-            ReadEntry::ListCompound(compounds, len) => {
-                if len != 0 {
-                    blocks.push(ReadEntry::ListCompound(compounds, len - 1));
-                    ReadEntry::Compound(CompoundTag::new())
-                } else {
-                    match blocks.pop() {
-                        Some(ReadEntry::Compound(mut x)) => {
-                            let k = match names.pop() {
-                                Some(x) => x,
-                                None => return Err(Error),
-                            };
-                            x.push(k, Tag::List(ListTag::Compound(compounds)));
-                            ReadEntry::Compound(x)
-                        }
-                        Some(ReadEntry::ListList(mut lists, len)) => {
-                            lists.push(ListTag::Compound(compounds));
-                            ReadEntry::ListList(lists, len)
-                        }
-                        Some(ReadEntry::ListCompound(_, _)) => return Err(Error),
-                        None => return Ok(Tag::List(ListTag::Compound(compounds))),
-                    }
-                }
+            ReadEntry::Compounds(_, 0) | ReadEntry::ListList(_, 0) => None,
+            ReadEntry::Compounds(_, left) => {
+                *left -= 1;
+                Some(ReadEntry::Compound(CompoundTag::new(), None))
             }
-            ReadEntry::ListList(lists, len) => {
-                if len != 0 {
-                    read_list2(buf, &mut blocks, lists, len)?
-                } else {
-                    match blocks.pop() {
-                        Some(ReadEntry::Compound(mut x)) => {
-                            let k = match names.pop() {
-                                Some(x) => x,
-                                None => return Err(Error),
-                            };
-                            x.push(k, Tag::List(ListTag::List(lists)));
-                            ReadEntry::Compound(x)
-                        }
-                        Some(ReadEntry::ListList(mut x, len)) => {
-                            x.push(ListTag::List(lists));
-                            ReadEntry::ListList(x, len)
-                        }
-                        Some(ReadEntry::ListCompound(_, _)) => return Err(Error),
-                        None => return Ok(Tag::List(ListTag::List(lists))),
+            ReadEntry::ListList(lists, left) => {
+                *left -= 1;
+                match open(Tag::List(ListTag::None), buf)? {
+                    Step::Open(frame) => Some(frame),
+                    Step::Done(Tag::List(list)) => {
+                        lists.push(list);
+                        continue;
                     }
+                    Step::Done(_) => return Err(Error),
                 }
             }
         };
-        blocks.push(next);
-        if max_depth == blocks.len() {
-            return Err(Error);
+        match child {
+            Some(child1) => {
+                parents.push(core::mem::replace(&mut top, child1));
+                if parents.len() >= max_depth {
+                    return Err(Error);
+                }
+            }
+            None => {
+                let done = match top {
+                    ReadEntry::Compound(c, _) => Tag::Compound(c),
+                    ReadEntry::Compounds(v, _) => Tag::List(ListTag::Compound(v)),
+                    ReadEntry::ListList(v, _) => Tag::List(ListTag::List(v)),
+                };
+                match parents.pop() {
+                    Some(parent) => top = parent,
+                    None => return Ok(done),
+                }
+                match (&mut top, done) {
+                    (ReadEntry::Compound(c, key), tag) => {
+                        c.push(
+                            match key.take() {
+                                Some(x) => x,
+                                None => return Err(Error),
+                            },
+                            tag,
+                        );
+                    }
+                    (ReadEntry::Compounds(v, _), Tag::Compound(c)) => v.push(c),
+                    (ReadEntry::ListList(v, _), Tag::List(l)) => v.push(l),
+                    _ => return Err(Error),
+                }
+            }
         }
     }
-}
-
-#[inline]
-fn read_list2(
-    buf: &mut Reader<'_>,
-    blocks: &mut Vec<ReadEntry>,
-    mut lists: Vec<ListTag>,
-    len: u32,
-) -> Result<ReadEntry, Error> {
-    let l = ListInfo::read(buf)?;
-    Ok(match l.list_no_rec(buf)? {
-        ListTag::List(x) => {
-            blocks.push(ReadEntry::ListList(lists, len - 1));
-            ReadEntry::ListList(x, l.1)
-        }
-        ListTag::Compound(x) => {
-            blocks.push(ReadEntry::ListList(lists, len - 1));
-            ReadEntry::ListCompound(x, l.1)
-        }
-        x => {
-            lists.push(x);
-            ReadEntry::ListList(lists, len - 1)
-        }
-    })
-}
-
-#[inline]
-fn read_list1(
-    buf: &mut Reader<'_>,
-    blocks: &mut Vec<ReadEntry>,
-    names: &mut Vec<StringTag>,
-    mut compound: CompoundTag,
-    name: StringTag,
-) -> Result<ReadEntry, Error> {
-    let l = ListInfo::read(buf)?;
-    Ok(match l.list_no_rec(buf)? {
-        ListTag::List(x) => {
-            names.push(name);
-            blocks.push(ReadEntry::Compound(compound));
-            ReadEntry::ListList(x, l.1)
-        }
-        ListTag::Compound(x) => {
-            names.push(name);
-            blocks.push(ReadEntry::Compound(compound));
-            ReadEntry::ListCompound(x, l.1)
-        }
-        x => {
-            compound.push(name, Tag::List(x));
-            ReadEntry::Compound(compound)
-        }
-    })
 }
 
 #[derive(Clone, Copy)]
