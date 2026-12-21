@@ -48,6 +48,7 @@ decl![
 ];
 
 impl<'a> Read<'a> for Holder<SoundEvent<'a>, sound_event> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         let id = V32::read(buf)?.0;
         if id == 0 {
@@ -65,6 +66,7 @@ impl<'a> Read<'a> for Holder<SoundEvent<'a>, sound_event> {
 }
 
 impl<'a> Write for Holder<SoundEvent<'a>, sound_event> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             match self {
@@ -79,6 +81,7 @@ impl<'a> Write for Holder<SoundEvent<'a>, sound_event> {
         }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         match self {
             Self::Reference(id) => V32((id.id() as u32) + 1).len_s(),
@@ -92,6 +95,7 @@ impl<'a> Write for Holder<SoundEvent<'a>, sound_event> {
 }
 
 impl<'a> Read<'a> for Holder<TrimMaterial<'a>, TrimMaterialRef> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         let id = V32::read(buf)?.0;
         if id == 0 {
@@ -104,6 +108,7 @@ impl<'a> Read<'a> for Holder<TrimMaterial<'a>, TrimMaterialRef> {
 }
 
 impl<'a> Write for Holder<TrimMaterial<'a>, TrimMaterialRef> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             match self {
@@ -118,6 +123,7 @@ impl<'a> Write for Holder<TrimMaterial<'a>, TrimMaterialRef> {
         }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         match self {
             Self::Reference(id) => V32(id.0 + 1).len_s(),
@@ -131,6 +137,7 @@ impl<'a> Write for Holder<TrimMaterial<'a>, TrimMaterialRef> {
 }
 
 impl<'a> Read<'a> for Holder<TrimPattern<'a>, TrimPatternRef> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         let id = V32::read(buf)?.0;
         if id == 0 {
@@ -143,6 +150,7 @@ impl<'a> Read<'a> for Holder<TrimPattern<'a>, TrimPatternRef> {
 }
 
 impl<'a> Write for Holder<TrimPattern<'a>, TrimPatternRef> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             match self {
@@ -157,6 +165,7 @@ impl<'a> Write for Holder<TrimPattern<'a>, TrimPatternRef> {
         }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         match self {
             Self::Reference(id) => V32(id.0 + 1).len_s(),
@@ -170,6 +179,7 @@ impl<'a> Write for Holder<TrimPattern<'a>, TrimPatternRef> {
 }
 
 impl<'a> Read<'a> for Holder<Instrument<'a>, InstrumentRef> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         let id = V32::read(buf)?.0;
         if id == 0 {
@@ -182,6 +192,7 @@ impl<'a> Read<'a> for Holder<Instrument<'a>, InstrumentRef> {
 }
 
 impl<'a> Write for Holder<Instrument<'a>, InstrumentRef> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             match self {
@@ -196,6 +207,7 @@ impl<'a> Write for Holder<Instrument<'a>, InstrumentRef> {
         }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         match self {
             Self::Reference(id) => V32(id.0 + 1).len_s(),
@@ -209,6 +221,7 @@ impl<'a> Write for Holder<Instrument<'a>, InstrumentRef> {
 }
 
 impl<'a> Read<'a> for Holder<JukeboxSong<'a>, JukeboxSongRef> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         let id = V32::read(buf)?.0;
         if id == 0 {
@@ -221,6 +234,7 @@ impl<'a> Read<'a> for Holder<JukeboxSong<'a>, JukeboxSongRef> {
 }
 
 impl<'a> Write for Holder<JukeboxSong<'a>, JukeboxSongRef> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             match self {
@@ -235,6 +249,7 @@ impl<'a> Write for Holder<JukeboxSong<'a>, JukeboxSongRef> {
         }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         match self {
             Self::Reference(id) => V32(id.0 + 1).len_s(),
@@ -248,6 +263,7 @@ impl<'a> Write for Holder<JukeboxSong<'a>, JukeboxSongRef> {
 }
 
 impl<'a> Read<'a> for Holder<BannerPattern<'a>, BannerPatternRef> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         let id = V32::read(buf)?.0;
         if id == 0 {
@@ -260,6 +276,7 @@ impl<'a> Read<'a> for Holder<BannerPattern<'a>, BannerPatternRef> {
 }
 
 impl<'a> Write for Holder<BannerPattern<'a>, BannerPatternRef> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             match self {
@@ -274,6 +291,7 @@ impl<'a> Write for Holder<BannerPattern<'a>, BannerPatternRef> {
         }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         match self {
             Self::Reference(id) => V32(id.0 + 1).len_s(),
@@ -287,6 +305,7 @@ impl<'a> Write for Holder<BannerPattern<'a>, BannerPatternRef> {
 }
 
 impl<'a> Read<'a> for Holder<PaintingVariant<'a>, PaintingVariantRef> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         let id = V32::read(buf)?.0;
         if id == 0 {
@@ -299,6 +318,7 @@ impl<'a> Read<'a> for Holder<PaintingVariant<'a>, PaintingVariantRef> {
 }
 
 impl<'a> Write for Holder<PaintingVariant<'a>, PaintingVariantRef> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             match self {
@@ -313,6 +333,7 @@ impl<'a> Write for Holder<PaintingVariant<'a>, PaintingVariantRef> {
         }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         match self {
             Self::Reference(id) => V32(id.0 + 1).len_s(),
@@ -326,6 +347,7 @@ impl<'a> Write for Holder<PaintingVariant<'a>, PaintingVariantRef> {
 }
 
 impl<'a> Read<'a> for Holder<ChatType<'a>, ChatTypeRef> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         let id = V32::read(buf)?.0;
         if id == 0 {
@@ -338,6 +360,7 @@ impl<'a> Read<'a> for Holder<ChatType<'a>, ChatTypeRef> {
 }
 
 impl<'a> Write for Holder<ChatType<'a>, ChatTypeRef> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             match self {
@@ -352,6 +375,7 @@ impl<'a> Write for Holder<ChatType<'a>, ChatTypeRef> {
         }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         match self {
             Self::Reference(id) => V32(id.0 + 1).len_s(),
@@ -365,6 +389,7 @@ impl<'a> Write for Holder<ChatType<'a>, ChatTypeRef> {
 }
 
 impl<'a> Read<'a> for Holder<DialogRaw, DialogRef> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         let id = V32::read(buf)?.0;
         if id == 0 {
@@ -377,6 +402,7 @@ impl<'a> Read<'a> for Holder<DialogRaw, DialogRef> {
 }
 
 impl Write for Holder<DialogRaw, DialogRef> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             match self {
@@ -391,6 +417,7 @@ impl Write for Holder<DialogRaw, DialogRef> {
         }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         match self {
             Self::Reference(id) => V32(id.0 + 1).len_s(),

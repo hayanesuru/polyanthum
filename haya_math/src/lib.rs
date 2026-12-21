@@ -60,6 +60,7 @@ impl<'a> Read<'a> for IVec3 {
 }
 
 impl Write for IVec3 {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             V32(self.x as u32).write(w);
@@ -68,6 +69,7 @@ impl Write for IVec3 {
         }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         V32(self.x as u32).len_s() + V32(self.y as u32).len_s() + V32(self.z as u32).len_s()
     }
@@ -202,6 +204,7 @@ impl<'a> Read<'a> for LpVec3 {
 }
 
 impl Write for LpVec3 {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         match *self {
             Self::Zero => unsafe {
@@ -221,6 +224,7 @@ impl Write for LpVec3 {
         }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         match *self {
             Self::Zero => 1,
@@ -394,6 +398,7 @@ impl Write for BlockPosPacked {
 }
 
 impl<'a> Read<'a> for BlockPosPacked {
+    #[inline]
     fn read(buf: &mut Reader) -> Result<Self, Error> {
         Ok(Self(i64::read(buf)?))
     }
@@ -443,6 +448,7 @@ impl Write for ChunkPos {
 }
 
 impl<'a> Read<'a> for ChunkPos {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         Ok(Self {
             x: i32::read(buf)?,
@@ -467,6 +473,7 @@ impl Write for ChunkSectionPosPacked {
 }
 
 impl<'a> Read<'a> for ChunkSectionPosPacked {
+    #[inline]
     fn read(buf: &mut Reader) -> Result<Self, Error> {
         Ok(Self(i64::read(buf)?))
     }
@@ -583,6 +590,7 @@ pub enum Direction {
 pub struct ByteDirection(pub Direction);
 
 impl<'a> Read<'a> for ByteDirection {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         Ok(Self(match buf.read_byte()? {
             1 => Direction::Up,
@@ -596,16 +604,19 @@ impl<'a> Read<'a> for ByteDirection {
 }
 
 impl Write for ByteDirection {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe { w.write_byte(self.0 as u8) }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         1
     }
 }
 
 impl<'a> Read<'a> for Direction {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         Ok(match V21::read(buf)?.0 {
             1 => Self::Up,
@@ -619,10 +630,12 @@ impl<'a> Read<'a> for Direction {
 }
 
 impl Write for Direction {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe { w.write_byte(*self as u8) }
     }
 
+    #[inline]
     fn len_s(&self) -> usize {
         1
     }

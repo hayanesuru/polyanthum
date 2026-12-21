@@ -76,15 +76,19 @@ pub struct ResourceKey<'a> {
 }
 
 impl Write for ResourceKey<'_> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe { self.identifier.write(w) }
     }
+
+    #[inline]
     fn len_s(&self) -> usize {
         self.identifier.len_s()
     }
 }
 
 impl<'a> Read<'a> for ResourceKey<'a> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         Ok(Self {
             identifier: Ident::read(buf)?,
@@ -127,6 +131,7 @@ impl<'a> Ident<'a> {
 }
 
 impl<'a> Read<'a> for Ident<'a> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         let identifier = ByteArray::<32767>::read(buf)?.0;
         match parse_ident(identifier) {
@@ -166,15 +171,19 @@ pub struct TagKey<'a> {
 }
 
 impl Write for TagKey<'_> {
+    #[inline]
     unsafe fn write(&self, w: &mut Writer) {
         unsafe { self.location.write(w) }
     }
+
+    #[inline]
     fn len_s(&self) -> usize {
         self.location.len_s()
     }
 }
 
 impl<'a> Read<'a> for TagKey<'a> {
+    #[inline]
     fn read(buf: &mut Reader<'a>) -> Result<Self, Error> {
         Ok(Self {
             location: Ident::read(buf)?,

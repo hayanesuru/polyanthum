@@ -335,174 +335,110 @@ impl TagType {
 
 impl TagType {
     pub fn tag(self, n: &mut Reader) -> Result<Tag, Error> {
-        let t = match self.tag_no_rec(n)? {
-            Tag::List(ListTag::None) => {
-                let l = ListInfo::read(n)?;
-                match l.list_no_rec(n)? {
-                    ListTag::Compound(x) => ReadEntry::ListCompound(x, l.1),
-                    ListTag::List(x) => ReadEntry::ListList(x, 1),
-                    x => return Ok(Tag::List(x)),
-                }
-            }
-            Tag::Compound(c) => ReadEntry::Compound(c),
-            x => return Ok(x),
-        };
-        read_tag(n, t, 512)
+        match open(self.tag_no_rec(n)?, n)? {
+            Step::Open(frame) => read_tag(n, frame, 512),
+            Step::Done(tag) => Ok(tag),
+        }
     }
 }
 
-#[derive(Clone)]
 enum ReadEntry {
-    Compound(CompoundTag),
-    ListCompound(Vec<CompoundTag>, u32),
+    Compound(CompoundTag, Option<StringTag>),
+    Compounds(Vec<CompoundTag>, u32),
     ListList(Vec<ListTag>, u32),
 }
 
-fn read_tag(buf: &mut Reader, next: ReadEntry, max_depth: usize) -> Result<Tag, Error> {
-    let mut blocks = Vec::<ReadEntry>::with_capacity(4);
-    let mut names = Vec::<StringTag>::with_capacity(4);
-    blocks.push(next);
+enum Step {
+    Open(ReadEntry),
+    Done(Tag),
+}
+
+fn open(tag: Tag, buf: &mut Reader) -> Result<Step, Error> {
+    Ok(match tag {
+        Tag::Compound(c) => Step::Open(ReadEntry::Compound(c, None)),
+        Tag::List(ListTag::None) => {
+            let info = ListInfo::read(buf)?;
+            match info.list_no_rec(buf)? {
+                ListTag::Compound(v) => Step::Open(ReadEntry::Compounds(v, info.1)),
+                ListTag::List(v) => Step::Open(ReadEntry::ListList(v, info.1)),
+                list => Step::Done(Tag::List(list)),
+            }
+        }
+        tag => Step::Done(tag),
+    })
+}
+
+fn read_tag(buf: &mut Reader, mut top: ReadEntry, max_depth: usize) -> Result<Tag, Error> {
+    let mut stack = Vec::with_capacity(4);
     loop {
-        blocks.reserve(1);
-        names.reserve(1);
-        let next = match unsafe { blocks.pop().unwrap_unchecked() } {
-            ReadEntry::Compound(mut compound) => match TagType::read(buf)? {
-                TagType::End => match blocks.pop() {
-                    Some(ReadEntry::Compound(mut c)) => {
-                        let k = match names.pop() {
-                            Some(x) => x,
-                            None => return Err(Error),
-                        };
-                        c.push(k, Tag::Compound(compound));
-                        ReadEntry::Compound(c)
-                    }
-                    Some(ReadEntry::ListCompound(mut l, len)) => {
-                        l.push(compound);
-                        ReadEntry::ListCompound(l, len)
-                    }
-                    Some(ReadEntry::ListList(_, _)) => return Err(Error),
-                    None => return Ok(Tag::Compound(compound)),
-                },
+        let child = match &mut top {
+            ReadEntry::Compound(compound, key) => match TagType::read(buf)? {
+                TagType::End => None,
                 ty => {
                     let name = StringTag::read(buf)?;
-                    match ty.tag_no_rec(buf)? {
-                        Tag::Compound(c) => {
-                            names.push(name);
-                            blocks.push(ReadEntry::Compound(compound));
-                            ReadEntry::Compound(c)
+                    match open(ty.tag_no_rec(buf)?, buf)? {
+                        Step::Open(frame) => {
+                            *key = Some(name);
+                            Some(frame)
                         }
-                        Tag::List(ListTag::None) => {
-                            read_list1(buf, &mut blocks, &mut names, compound, name)?
-                        }
-                        t => {
-                            compound.push(name, t);
-                            ReadEntry::Compound(compound)
+                        Step::Done(tag) => {
+                            compound.push(name, tag);
+                            continue;
                         }
                     }
                 }
             },
-            ReadEntry::ListCompound(compounds, len) => {
-                if len != 0 {
-                    blocks.push(ReadEntry::ListCompound(compounds, len - 1));
-                    ReadEntry::Compound(CompoundTag::new())
-                } else {
-                    match blocks.pop() {
-                        Some(ReadEntry::Compound(mut x)) => {
-                            let k = match names.pop() {
-                                Some(x) => x,
-                                None => return Err(Error),
-                            };
-                            x.push(k, Tag::List(ListTag::Compound(compounds)));
-                            ReadEntry::Compound(x)
-                        }
-                        Some(ReadEntry::ListList(mut lists, len)) => {
-                            lists.push(ListTag::Compound(compounds));
-                            ReadEntry::ListList(lists, len)
-                        }
-                        Some(ReadEntry::ListCompound(_, _)) => return Err(Error),
-                        None => return Ok(Tag::List(ListTag::Compound(compounds))),
-                    }
-                }
+            ReadEntry::Compounds(_, 0) | ReadEntry::ListList(_, 0) => None,
+            ReadEntry::Compounds(_, left) => {
+                *left -= 1;
+                Some(ReadEntry::Compound(CompoundTag::new(), None))
             }
-            ReadEntry::ListList(lists, len) => {
-                if len != 0 {
-                    read_list2(buf, &mut blocks, lists, len)?
-                } else {
-                    match blocks.pop() {
-                        Some(ReadEntry::Compound(mut x)) => {
-                            let k = match names.pop() {
-                                Some(x) => x,
-                                None => return Err(Error),
-                            };
-                            x.push(k, Tag::List(ListTag::List(lists)));
-                            ReadEntry::Compound(x)
-                        }
-                        Some(ReadEntry::ListList(mut x, len)) => {
-                            x.push(ListTag::List(lists));
-                            ReadEntry::ListList(x, len)
-                        }
-                        Some(ReadEntry::ListCompound(_, _)) => return Err(Error),
-                        None => return Ok(Tag::List(ListTag::List(lists))),
+            ReadEntry::ListList(lists, left) => {
+                *left -= 1;
+                match open(Tag::List(ListTag::None), buf)? {
+                    Step::Open(frame) => Some(frame),
+                    Step::Done(Tag::List(list)) => {
+                        lists.push(list);
+                        continue;
                     }
+                    Step::Done(_) => return Err(Error),
                 }
             }
         };
-        blocks.push(next);
-        if max_depth == blocks.len() {
-            return Err(Error);
+        match child {
+            Some(child1) => {
+                stack.push(core::mem::replace(&mut top, child1));
+                if stack.len() >= max_depth {
+                    return Err(Error);
+                }
+            }
+            None => {
+                let done = match top {
+                    ReadEntry::Compound(c, _) => Tag::Compound(c),
+                    ReadEntry::Compounds(v, _) => Tag::List(ListTag::Compound(v)),
+                    ReadEntry::ListList(v, _) => Tag::List(ListTag::List(v)),
+                };
+                match stack.pop() {
+                    Some(parent) => top = parent,
+                    None => return Ok(done),
+                }
+                match (&mut top, done) {
+                    (ReadEntry::Compound(c, key), tag) => {
+                        c.push(
+                            match key.take() {
+                                Some(x) => x,
+                                None => return Err(Error),
+                            },
+                            tag,
+                        );
+                    }
+                    (ReadEntry::Compounds(v, _), Tag::Compound(c)) => v.push(c),
+                    (ReadEntry::ListList(v, _), Tag::List(l)) => v.push(l),
+                    _ => return Err(Error),
+                }
+            }
         }
     }
-}
-
-#[inline]
-fn read_list2(
-    buf: &mut Reader<'_>,
-    blocks: &mut Vec<ReadEntry>,
-    mut lists: Vec<ListTag>,
-    len: u32,
-) -> Result<ReadEntry, Error> {
-    let l = ListInfo::read(buf)?;
-    Ok(match l.list_no_rec(buf)? {
-        ListTag::List(x) => {
-            blocks.push(ReadEntry::ListList(lists, len - 1));
-            ReadEntry::ListList(x, l.1)
-        }
-        ListTag::Compound(x) => {
-            blocks.push(ReadEntry::ListList(lists, len - 1));
-            ReadEntry::ListCompound(x, l.1)
-        }
-        x => {
-            lists.push(x);
-            ReadEntry::ListList(lists, len - 1)
-        }
-    })
-}
-
-#[inline]
-fn read_list1(
-    buf: &mut Reader<'_>,
-    blocks: &mut Vec<ReadEntry>,
-    names: &mut Vec<StringTag>,
-    mut compound: CompoundTag,
-    name: StringTag,
-) -> Result<ReadEntry, Error> {
-    let l = ListInfo::read(buf)?;
-    Ok(match l.list_no_rec(buf)? {
-        ListTag::List(x) => {
-            names.push(name);
-            blocks.push(ReadEntry::Compound(compound));
-            ReadEntry::ListList(x, l.1)
-        }
-        ListTag::Compound(x) => {
-            names.push(name);
-            blocks.push(ReadEntry::Compound(compound));
-            ReadEntry::ListCompound(x, l.1)
-        }
-        x => {
-            compound.push(name, Tag::List(x));
-            ReadEntry::Compound(compound)
-        }
-    })
 }
 
 #[derive(Clone, Copy)]
@@ -629,168 +565,113 @@ unsafe fn write_list_no_rec(w: &mut Writer, list: &ListTag) {
 }
 
 fn write_tag(w: &mut Writer, next: WriteEntry) {
-    let mut blocks = Vec::<WriteEntry>::with_capacity(4);
-    blocks.push(next);
-    loop {
-        unsafe {
-            blocks.reserve(1);
-            let next = match blocks.pop().unwrap_unchecked() {
+    let mut stack = Vec::<WriteEntry>::with_capacity(4);
+    stack.push(next);
+    unsafe {
+        stack.reserve(1);
+        while let Some(entry) = stack.pop() {
+            match entry {
                 WriteEntry::Compound(compound) => match compound.split_first() {
-                    Some((x, y)) => {
-                        x.0.write(w);
-                        match &x.1 {
-                            Tag::List(ListTag::Compound(cl)) => {
-                                blocks.push(WriteEntry::Compound(y));
-                                WriteEntry::ListCompound(cl)
+                    Some(((name, tag), y)) => {
+                        tag.id().write(w);
+                        name.write(w);
+                        stack.push(WriteEntry::Compound(y));
+                        match tag {
+                            Tag::List(list @ ListTag::Compound(cl)) => {
+                                list.list_info().write(w);
+                                stack.push(WriteEntry::ListCompound(cl))
                             }
-                            Tag::List(ListTag::List(ll)) => {
-                                blocks.push(WriteEntry::Compound(y));
-                                WriteEntry::ListList(ll)
+                            Tag::List(list @ ListTag::List(ll)) => {
+                                list.list_info().write(w);
+                                stack.push(WriteEntry::ListList(ll))
                             }
-                            Tag::List(list) => {
-                                write_list_no_rec(w, list);
-                                WriteEntry::Compound(y)
-                            }
-                            Tag::Compound(c) => {
-                                blocks.push(WriteEntry::Compound(y));
-                                WriteEntry::Compound(c.0.as_slice())
-                            }
-                            t => {
-                                write_no_rec(w, t);
-                                WriteEntry::Compound(y)
-                            }
+                            Tag::List(list) => write_list_no_rec(w, list),
+                            Tag::Compound(c) => stack.push(WriteEntry::Compound(c.0.as_slice())),
+                            t => write_no_rec(w, t),
                         }
                     }
-                    None => {
-                        TagType::End.write(w);
-                        match blocks.pop() {
-                            Some(x) => x,
-                            None => return,
-                        }
-                    }
+                    None => TagType::End.write(w),
                 },
                 WriteEntry::ListCompound(compounds) => {
                     if let Some((x, y)) = compounds.split_first() {
-                        blocks.push(WriteEntry::ListCompound(y));
-                        WriteEntry::Compound(x.as_ref())
-                    } else {
-                        match blocks.pop() {
-                            Some(x) => x,
-                            None => return,
-                        }
+                        stack.push(WriteEntry::ListCompound(y));
+                        stack.push(WriteEntry::Compound(x.as_ref()));
                     }
                 }
                 WriteEntry::ListList(lists) => {
                     if let Some((x, y)) = lists.split_first() {
-                        x.list_info().write(w);
+                        stack.push(WriteEntry::ListList(y));
                         match x {
                             ListTag::List(tag) => {
-                                blocks.push(WriteEntry::ListList(y));
-                                WriteEntry::ListList(tag)
+                                x.list_info().write(w);
+                                stack.push(WriteEntry::ListList(tag))
                             }
                             ListTag::Compound(tag) => {
-                                blocks.push(WriteEntry::ListList(y));
-                                WriteEntry::ListCompound(tag)
+                                x.list_info().write(w);
+                                stack.push(WriteEntry::ListCompound(tag))
                             }
-                            x => {
-                                write_list_no_rec(w, x);
-                                WriteEntry::ListList(y)
-                            }
-                        }
-                    } else {
-                        match blocks.pop() {
-                            Some(x) => x,
-                            None => return,
+                            x => write_list_no_rec(w, x),
                         }
                     }
                 }
-            };
-            blocks.push(next);
+            }
         }
     }
 }
 
 fn len_tag(next: WriteEntry) -> usize {
-    let mut blocks = Vec::<WriteEntry>::with_capacity(4);
-    blocks.push(next);
+    let mut stack = Vec::<WriteEntry>::with_capacity(4);
+    stack.push(next);
     let mut w = 0usize;
-    loop {
-        unsafe {
-            blocks.reserve(1);
-            let next = match blocks.pop().unwrap_unchecked() {
-                WriteEntry::Compound(compound) => match compound.split_first() {
-                    Some((x, y)) => {
-                        w += x.0.len_s();
-                        match &x.1 {
-                            Tag::List(ListTag::Compound(cl)) => {
-                                blocks.push(WriteEntry::Compound(y));
-                                WriteEntry::ListCompound(cl)
-                            }
-                            Tag::List(ListTag::List(ll)) => {
-                                blocks.push(WriteEntry::Compound(y));
-                                WriteEntry::ListList(ll)
-                            }
-                            Tag::List(list) => {
-                                w += len_list_no_rec(list);
-                                WriteEntry::Compound(y)
-                            }
-                            Tag::Compound(c) => {
-                                blocks.push(WriteEntry::Compound(y));
-                                WriteEntry::Compound(c.0.as_slice())
-                            }
-                            t => {
-                                w += len_no_rec(t);
-                                WriteEntry::Compound(y)
-                            }
+    stack.reserve(1);
+    while let Some(entry) = stack.pop() {
+        match entry {
+            WriteEntry::Compound(compound) => match compound.split_first() {
+                Some(((name, tag), y)) => {
+                    w += tag.id().len_s();
+                    w += name.len_s();
+                    stack.push(WriteEntry::Compound(y));
+                    match tag {
+                        Tag::List(list @ ListTag::Compound(cl)) => {
+                            w += list.list_info().len_s();
+                            stack.push(WriteEntry::ListCompound(cl))
                         }
-                    }
-                    None => {
-                        w += TagType::End.len_s();
-                        match blocks.pop() {
-                            Some(x) => x,
-                            None => return w,
+                        Tag::List(list @ ListTag::List(ll)) => {
+                            w += list.list_info().len_s();
+                            stack.push(WriteEntry::ListList(ll))
                         }
-                    }
-                },
-                WriteEntry::ListCompound(compounds) => {
-                    if let Some((x, y)) = compounds.split_first() {
-                        blocks.push(WriteEntry::ListCompound(y));
-                        WriteEntry::Compound(x.as_ref())
-                    } else {
-                        match blocks.pop() {
-                            Some(x) => x,
-                            None => return w,
-                        }
+                        Tag::List(list) => w += len_list_no_rec(list),
+                        Tag::Compound(c) => stack.push(WriteEntry::Compound(c.0.as_slice())),
+                        t => w += len_no_rec(t),
                     }
                 }
-                WriteEntry::ListList(lists) => {
-                    if let Some((x, y)) = lists.split_first() {
-                        w += x.list_info().len_s();
-                        match x {
-                            ListTag::List(tag) => {
-                                blocks.push(WriteEntry::ListList(y));
-                                WriteEntry::ListList(tag)
-                            }
-                            ListTag::Compound(tag) => {
-                                blocks.push(WriteEntry::ListList(y));
-                                WriteEntry::ListCompound(tag)
-                            }
-                            x => {
-                                w += len_list_no_rec(x);
-                                WriteEntry::ListList(y)
-                            }
+                None => w += TagType::End.len_s(),
+            },
+            WriteEntry::ListCompound(compounds) => {
+                if let Some((x, y)) = compounds.split_first() {
+                    stack.push(WriteEntry::ListCompound(y));
+                    stack.push(WriteEntry::Compound(x.as_ref()));
+                }
+            }
+            WriteEntry::ListList(lists) => {
+                if let Some((x, y)) = lists.split_first() {
+                    stack.push(WriteEntry::ListList(y));
+                    match x {
+                        ListTag::List(tag) => {
+                            w += x.list_info().len_s();
+                            stack.push(WriteEntry::ListList(tag))
                         }
-                    } else {
-                        match blocks.pop() {
-                            Some(x) => x,
-                            None => return w,
+                        ListTag::Compound(tag) => {
+                            w += x.list_info().len_s();
+                            stack.push(WriteEntry::ListCompound(tag))
                         }
+                        x => w += len_list_no_rec(x),
                     }
                 }
-            };
-            blocks.push(next);
+            }
         }
     }
+    w
 }
 
 impl Read<'_> for TagType {
@@ -868,39 +749,45 @@ impl Write for Tag {
     unsafe fn write(&self, w: &mut Writer) {
         unsafe {
             self.id().write(w);
-            write_tag(
-                w,
-                match self {
-                    Self::List(ListTag::Compound(cl)) => WriteEntry::ListCompound(cl),
-                    Self::List(ListTag::List(ll)) => WriteEntry::ListList(ll),
-                    Self::List(list) => {
-                        write_list_no_rec(w, list);
-                        return;
-                    }
-                    Self::Compound(c) => WriteEntry::Compound(c.0.as_slice()),
-                    t => {
-                        write_no_rec(w, t);
-                        return;
-                    }
-                },
-            );
+            let next = match self {
+                Self::List(list @ ListTag::Compound(cl)) => {
+                    list.list_info().write(w);
+                    WriteEntry::ListCompound(cl)
+                }
+                Self::List(list @ ListTag::List(ll)) => {
+                    list.list_info().write(w);
+                    WriteEntry::ListList(ll)
+                }
+                Self::List(list) => {
+                    write_list_no_rec(w, list);
+                    return;
+                }
+                Self::Compound(c) => WriteEntry::Compound(c.0.as_slice()),
+                t => {
+                    write_no_rec(w, t);
+                    return;
+                }
+            };
+            write_tag(w, next);
         }
     }
 
     fn len_s(&self) -> usize {
-        let id = self.id().len_s();
+        let mut w = self.id().len_s();
         let e = match self {
-            Self::List(ListTag::Compound(cl)) => WriteEntry::ListCompound(cl),
-            Self::List(ListTag::List(ll)) => WriteEntry::ListList(ll),
-            Self::List(list) => {
-                return id + len_list_no_rec(list);
+            Self::List(list @ ListTag::Compound(cl)) => {
+                w += list.list_info().len_s();
+                WriteEntry::ListCompound(cl)
             }
+            Self::List(list @ ListTag::List(ll)) => {
+                w += list.list_info().len_s();
+                WriteEntry::ListList(ll)
+            }
+            Self::List(list) => return w + len_list_no_rec(list),
             Self::Compound(c) => WriteEntry::Compound(c.0.as_slice()),
-            t => {
-                return id + len_no_rec(t);
-            }
+            t => return w + len_no_rec(t),
         };
-        id + len_tag(e)
+        w + len_tag(e)
     }
 }
 
@@ -1151,5 +1038,45 @@ mod tests {
                 ),
             ],
         );
+    }
+
+    #[track_caller]
+    fn round_trip(t: Tag) {
+        let mut p = Vec::with_capacity(t.len_s());
+        unsafe {
+            mser::write_unchecked(p.as_mut_ptr(), &t);
+            p.set_len(t.len_s());
+        }
+        let mut r = Reader::new(&p);
+        assert_eq!(Tag::read(&mut r).unwrap(), t);
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn test_list_round_trip() {
+        let compound = CompoundTag(vec![(s("k"), Tag::Int(1))]);
+        round_trip(Tag::List(ListTag::List(vec![])));
+        round_trip(Tag::List(ListTag::Compound(vec![])));
+        round_trip(Tag::List(ListTag::Compound(vec![compound.clone()])));
+        round_trip(Tag::List(ListTag::List(vec![
+            ListTag::Int(vec![1, 2]),
+            ListTag::List(vec![ListTag::String(vec![s("x")])]),
+            ListTag::Compound(vec![compound.clone()]),
+            ListTag::None,
+        ])));
+        round_trip(Tag::Compound(CompoundTag(vec![
+            (
+                s("a"),
+                Tag::List(ListTag::List(vec![ListTag::Byte(vec![1])])),
+            ),
+            (s("b"), Tag::List(ListTag::Compound(vec![compound]))),
+            (s("c"), Tag::List(ListTag::List(vec![]))),
+        ])));
+    }
+
+    #[test]
+    fn test_list_count_bounded() {
+        let buf = [9, 9, 0, 0, 3, 232, 0, 0, 0, 0, 0];
+        assert!(Tag::read(&mut Reader::new(&buf)).is_err());
     }
 }

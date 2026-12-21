@@ -160,7 +160,7 @@ impl CompoundTag {
 impl Read<'_> for CompoundTag {
     #[inline]
     fn read(buf: &mut Reader) -> Result<Self, Error> {
-        match read_tag(buf, crate::ReadEntry::Compound(Self::new()), 512) {
+        match read_tag(buf, crate::ReadEntry::Compound(Self::new(), None), 512) {
             Ok(Tag::Compound(x)) => Ok(x),
             Ok(_) => Err(Error),
             Err(e) => Err(e),
