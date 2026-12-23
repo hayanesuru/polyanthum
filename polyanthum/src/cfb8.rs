@@ -310,21 +310,26 @@ mod ni {
             Self(rk)
         }
 
+        #[inline]
+        unsafe fn encrypt_block(k: &[__m128i; 11], mut b: __m128i) -> __m128i {
+            unsafe {
+                b = _mm_xor_si128(b, *k.get_unchecked(0));
+                for r in k.get_unchecked(1..10) {
+                    b = _mm_aesenc_si128(b, *r);
+                }
+                _mm_aesenclast_si128(b, *k.get_unchecked(10))
+            }
+        }
+
         pub fn encode(&self, iv: &mut [u8; 16], data: &mut [u8]) {
             let k = &self.0;
             let mut state = unsafe { _mm_loadu_si128(iv.as_ptr() as *const __m128i) };
 
             unsafe {
                 for x in data.iter_mut() {
-                    let mut b = _mm_xor_si128(state, *k.get_unchecked(0));
-                    for r in k.get_unchecked(1..10) {
-                        b = _mm_aesenc_si128(b, *r);
-                    }
-                    b = _mm_aesenclast_si128(b, *k.get_unchecked(10));
-
+                    let b = Self::encrypt_block(k, state);
                     let n = *x ^ _mm_cvtsi128_si32(b) as u8;
                     *x = n;
-
                     state = _mm_or_si128(
                         _mm_srli_si128::<1>(state),
                         _mm_slli_si128::<15>(_mm_cvtsi32_si128(n as i32)),
@@ -338,7 +343,7 @@ mod ni {
             const CH: usize = 256;
             const PAR: usize = 8;
 
-            let rk = &self.0;
+            let k = &self.0;
             let mut buf = [0u8; 16 + CH];
             buf[0..16].copy_from_slice(iv);
 
@@ -352,26 +357,22 @@ mod ni {
                         let mut b = [_mm_setzero_si128(); PAR];
                         for (j, x) in b.iter_mut().enumerate() {
                             let w = _mm_loadu_si128(buf.as_ptr().add(i + j) as *const __m128i);
-                            *x = _mm_xor_si128(w, rk[0]);
+                            *x = _mm_xor_si128(w, k[0]);
                         }
-                        for r in rk.get_unchecked(1..10) {
+                        for r in k.get_unchecked(1..10) {
                             for k in b.iter_mut() {
                                 *k = _mm_aesenc_si128(*k, *r);
                             }
                         }
                         for (j, x) in b.iter_mut().enumerate() {
-                            *x = _mm_aesenclast_si128(*x, rk[10]);
+                            *x = _mm_aesenclast_si128(*x, k[10]);
                             *chunk.get_unchecked_mut(i + j) ^= _mm_cvtsi128_si32(*x) as u8;
                         }
                         i += PAR;
                     }
                     while i < n {
                         let w = _mm_loadu_si128(buf.as_ptr().add(i) as *const __m128i);
-                        let mut b = _mm_xor_si128(w, rk[0]);
-                        for r in rk.get_unchecked(1..10) {
-                            b = _mm_aesenc_si128(b, *r);
-                        }
-                        b = _mm_aesenclast_si128(b, rk[10]);
+                        let b = Self::encrypt_block(k, w);
                         *chunk.get_unchecked_mut(i) ^= _mm_cvtsi128_si32(b) as u8;
                         i += 1;
                     }
