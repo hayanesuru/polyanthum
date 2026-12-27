@@ -87,12 +87,6 @@ const PROPERTIES: &str = "properties";
 const PROPERTY_NAME: &str = "name";
 const PROPERTY_VALUE: &str = "value";
 const PROPERTY_SIGNATURE: &str = "signature";
-const NAME_K: StringTag = key(NAME);
-const ID_K: StringTag = key(ID);
-const PROPERTIES_K: StringTag = key(PROPERTIES);
-const PROPERTY_NAME_K: StringTag = key(PROPERTY_NAME);
-const PROPERTY_VALUE_K: StringTag = key(PROPERTY_VALUE);
-const PROPERTY_SIGNATURE_K: StringTag = key(PROPERTY_SIGNATURE);
 
 const TEXTURE: &str = "texture";
 const CAPE: &str = "cape";
@@ -100,13 +94,6 @@ const ELYTRA: &str = "elytra";
 const MODEL: &str = "model";
 const SLIM: &str = "slim";
 const WIDE: &str = "wide";
-
-const TEXTURE_K: StringTag = key(TEXTURE);
-const CAPE_K: StringTag = key(CAPE);
-const ELYTRA_K: StringTag = key(ELYTRA);
-const MODEL_K: StringTag = key(MODEL);
-const SLIM_K: StringTag = key(SLIM);
-const WIDE_K: StringTag = key(WIDE);
 
 #[derive(Clone)]
 pub struct ResolvableProfile {
@@ -334,10 +321,10 @@ impl Serialize for ResolvableProfile {
     fn serialize(&self) -> Tag {
         let mut c = Vec::new();
         if let Some(name) = self.name.as_ref() {
-            c.push((NAME_K, name.serialize()));
+            c.push((key!(NAME), name.serialize()));
         }
         if let Some(id) = self.id.as_ref() {
-            c.push((ID_K, id.serialize()));
+            c.push((key!(ID), id.serialize()));
         }
         if !self.properties.0.is_empty() {
             let mut list = Vec::with_capacity(self.properties.0.len());
@@ -345,37 +332,37 @@ impl Serialize for ResolvableProfile {
                 let prop = match &p.signature {
                     Some(signature) => {
                         vec![
-                            (PROPERTY_NAME_K, p.name.serialize()),
-                            (PROPERTY_VALUE_K, p.value.serialize()),
-                            (PROPERTY_SIGNATURE_K, signature.serialize()),
+                            (key!(PROPERTY_NAME), p.name.serialize()),
+                            (key!(PROPERTY_VALUE), p.value.serialize()),
+                            (key!(PROPERTY_SIGNATURE), signature.serialize()),
                         ]
                     }
                     None => {
                         vec![
-                            (PROPERTY_NAME_K, p.name.serialize()),
-                            (PROPERTY_VALUE_K, p.value.serialize()),
+                            (key!(PROPERTY_NAME), p.name.serialize()),
+                            (key!(PROPERTY_VALUE), p.value.serialize()),
                         ]
                     }
                 };
                 list.push(CompoundTag::from(prop));
             }
-            c.push((PROPERTIES_K, Tag::List(ListTag::Compound(list))));
+            c.push((key!(PROPERTIES), Tag::List(ListTag::Compound(list))));
         }
         if let Some(texture) = self.skin_patch.texture.as_ref() {
-            c.push((TEXTURE_K, texture.serialize()));
+            c.push((key!(TEXTURE), texture.serialize()));
         }
         if let Some(cape) = self.skin_patch.cape.as_ref() {
-            c.push((CAPE_K, cape.serialize()));
+            c.push((key!(CAPE), cape.serialize()));
         }
         if let Some(elytra) = self.skin_patch.elytra.as_ref() {
-            c.push((ELYTRA_K, elytra.serialize()));
+            c.push((key!(ELYTRA), elytra.serialize()));
         }
         if let Some(model) = self.skin_patch.model {
             c.push((
-                MODEL_K,
+                key!(MODEL),
                 match model {
-                    PlayerModelType::Slim => Tag::String(SLIM_K),
-                    PlayerModelType::Wide => Tag::String(WIDE_K),
+                    PlayerModelType::Slim => Tag::String(key!(SLIM)),
+                    PlayerModelType::Wide => Tag::String(key!(WIDE)),
                 },
             ));
         }

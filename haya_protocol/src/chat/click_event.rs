@@ -13,15 +13,6 @@ const PAGE: &str = "page";
 const ID: &str = "id";
 const PAYLOAD: &str = "payload";
 
-const ACTION_K: StringTag = key(ACTION);
-const VALUE_K: StringTag = key(VALUE);
-const URL_K: StringTag = key(URL);
-const PATH_K: StringTag = key(PATH);
-const COMMAND_K: StringTag = key(COMMAND);
-const PAGE_K: StringTag = key(PAGE);
-const ID_K: StringTag = key(ID);
-const PAYLOAD_K: StringTag = key(PAYLOAD);
-
 const OPEN_URL: &str = "open_url";
 const OPEN_FILE: &str = "open_file";
 const RUN_COMMAND: &str = "run_command";
@@ -30,15 +21,6 @@ const SHOW_DIALOG: &str = "show_dialog";
 const CHANGE_PAGE: &str = "change_page";
 const COPY_TO_CLIPBOARD: &str = "copy_to_clipboard";
 const CUSTOM: &str = "custom";
-
-const OPEN_URL_K: StringTag = key(OPEN_URL);
-const OPEN_FILE_K: StringTag = key(OPEN_FILE);
-const RUN_COMMAND_K: StringTag = key(RUN_COMMAND);
-const SUGGEST_COMMAND_K: StringTag = key(SUGGEST_COMMAND);
-const SHOW_DIALOG_K: StringTag = key(SHOW_DIALOG);
-const CHANGE_PAGE_K: StringTag = key(CHANGE_PAGE);
-const COPY_TO_CLIPBOARD_K: StringTag = key(COPY_TO_CLIPBOARD);
-const CUSTOM_K: StringTag = key(CUSTOM);
 
 #[derive(Clone)]
 pub enum ClickEvent {
@@ -55,38 +37,45 @@ pub enum ClickEvent {
 impl Serialize for ClickEvent {
     fn serialize(&self) -> Tag {
         let action = match self {
-            Self::OpenUrl(..) => OPEN_URL_K,
-            Self::OpenFile(..) => OPEN_FILE_K,
-            Self::RunCommand(..) => RUN_COMMAND_K,
-            Self::SuggestCommand(..) => SUGGEST_COMMAND_K,
-            Self::ShowDialog(..) => SHOW_DIALOG_K,
-            Self::ChangePage(..) => CHANGE_PAGE_K,
-            Self::CopyToClipboard(..) => COPY_TO_CLIPBOARD_K,
-            Self::Custom(..) => CUSTOM_K,
+            Self::OpenUrl(..) => key!(OPEN_URL),
+            Self::OpenFile(..) => key!(OPEN_FILE),
+            Self::RunCommand(..) => key!(RUN_COMMAND),
+            Self::SuggestCommand(..) => key!(SUGGEST_COMMAND),
+            Self::ShowDialog(..) => key!(SHOW_DIALOG),
+            Self::ChangePage(..) => key!(CHANGE_PAGE),
+            Self::CopyToClipboard(..) => key!(COPY_TO_CLIPBOARD),
+            Self::Custom(..) => key!(CUSTOM),
         };
         let value = match self {
-            Self::OpenUrl(url) => vec![(URL_K, url.serialize())],
-            Self::OpenFile(path) => vec![(PATH_K, path.serialize())],
-            Self::RunCommand(command) => vec![(COMMAND_K, command.serialize())],
-            Self::SuggestCommand(command) => vec![(COMMAND_K, command.serialize())],
-            Self::ShowDialog(t) => vec![(SHOW_DIALOG_K, t.serialize())],
-            Self::ChangePage(page) => vec![(PAGE_K, page.serialize())],
-            Self::CopyToClipboard(v) => vec![(VALUE_K, v.serialize())],
+            Self::OpenUrl(url) => (key!(URL), url.serialize()),
+            Self::OpenFile(path) => (key!(PATH), path.serialize()),
+            Self::RunCommand(command) => (key!(COMMAND), command.serialize()),
+            Self::SuggestCommand(command) => (key!(COMMAND), command.serialize()),
+            Self::ShowDialog(t) => (key!(SHOW_DIALOG), t.serialize()),
+            Self::ChangePage(page) => (key!(PAGE), page.serialize()),
+            Self::CopyToClipboard(v) => (key!(VALUE), v.serialize()),
             Self::Custom(b) => {
                 let (id, payload) = &**b;
-                match payload {
+                let value = match payload {
                     Some(payload1) => {
-                        vec![(ID_K, id.serialize()), (PAYLOAD_K, payload1.serialize())]
+                        vec![
+                            (key!(ID), id.serialize()),
+                            (key!(PAYLOAD), payload1.serialize()),
+                        ]
                     }
                     None => {
-                        vec![(ID_K, id.serialize())]
+                        vec![(key!(ID), id.serialize())]
                     }
-                }
+                };
+                return Tag::Compound(CompoundTag::from(vec![
+                    (key!(ACTION), Tag::String(action)),
+                    (key!(VALUE), Tag::Compound(CompoundTag::from(value))),
+                ]));
             }
         };
         Tag::Compound(CompoundTag::from(vec![
-            (ACTION_K, Tag::String(action)),
-            (VALUE_K, Tag::Compound(CompoundTag::from(value))),
+            (key!(ACTION), Tag::String(action)),
+            (key!(VALUE), Tag::Compound(CompoundTag::from(vec![value]))),
         ]))
     }
 }

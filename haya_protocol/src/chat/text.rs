@@ -36,31 +36,6 @@ const OBJECT_SPRITE: &str = "sprite";
 const OBJECT_PLAYER: &str = "player";
 const OBJECT_HAT: &str = "hat";
 
-const TYPE_K: StringTag = key(TYPE);
-const EXTRA_K: StringTag = key(EXTRA);
-const TEXT_K: StringTag = key(TEXT);
-const TRANSLATE_K: StringTag = key(TRANSLATE);
-const FALLBACK_K: StringTag = key(FALLBACK);
-const TRANSLATE_WITH_K: StringTag = key(TRANSLATE_WITH);
-const SCORE_K: StringTag = key(SCORE);
-const SCORE_NAME_K: StringTag = key(SCORE_NAME);
-const SCORE_OBJECTIVE_K: StringTag = key(SCORE_OBJECTIVE);
-const SELECTOR_K: StringTag = key(SELECTOR);
-const KEYBIND_K: StringTag = key(KEYBIND);
-const NBT_PATH_K: StringTag = key(NBT_PATH);
-const OBJECT_TYPE_K: StringTag = key(OBJECT_TYPE);
-const SEPARATOR_K: StringTag = key(SEPARATOR);
-const NBT_INTERPRET_K: StringTag = key(NBT_INTERPRET);
-const NBT_PLAIN_K: StringTag = key(NBT_PLAIN);
-const NBT_SOURCE_K: StringTag = key(NBT_SOURCE);
-const NBT_BLOCK_K: StringTag = key(NBT_BLOCK);
-const NBT_ENTITY_K: StringTag = key(NBT_ENTITY);
-const NBT_STORAGE_K: StringTag = key(NBT_STORAGE);
-const OBJECT_ATLAS_K: StringTag = key(OBJECT_ATLAS);
-const OBJECT_PLAYER_K: StringTag = key(OBJECT_PLAYER);
-const OBJECT_SPRITE_K: StringTag = key(OBJECT_SPRITE);
-const OBJECT_HAT_K: StringTag = key(OBJECT_HAT);
-
 const COLOR: &str = "color";
 const SHADOW_COLOR: &str = "shadow_color";
 const BOLD: &str = "bold";
@@ -72,18 +47,6 @@ const CLICK_EVENT: &str = "click_event";
 const HOVER_EVENT: &str = "hover_event";
 const INSERTION: &str = "insertion";
 const FONT: &str = "font";
-
-const COLOR_K: StringTag = key(COLOR);
-const SHADOW_COLOR_K: StringTag = key(SHADOW_COLOR);
-const BOLD_K: StringTag = key(BOLD);
-const ITALIC_K: StringTag = key(ITALIC);
-const UNDERLINED_K: StringTag = key(UNDERLINED);
-const STRIKETHROUGH_K: StringTag = key(STRIKETHROUGH);
-const OBFUSCATED_K: StringTag = key(OBFUSCATED);
-const CLICK_EVENT_K: StringTag = key(CLICK_EVENT);
-const HOVER_EVENT_K: StringTag = key(HOVER_EVENT);
-const INSERTION_K: StringTag = key(INSERTION);
-const FONT_K: StringTag = key(FONT);
 
 #[derive(Clone)]
 pub struct TextComponent {
@@ -404,27 +367,27 @@ impl Serialize for TextComponent {
     fn serialize(&self) -> Tag {
         let mut nbt = CompoundTag::new();
         let ty = match &self.content {
-            Content::Literal { .. } => TEXT_K,
-            Content::Translatable { .. } => TRANSLATE_K,
-            Content::Score { .. } => SCORE_K,
-            Content::Selector { .. } => SELECTOR_K,
-            Content::Keybind { .. } => KEYBIND_K,
-            Content::Nbt { .. } => NBT_PATH_K,
-            Content::Object { .. } => OBJECT_TYPE_K,
+            Content::Literal { .. } => key!(TEXT),
+            Content::Translatable { .. } => key!(TRANSLATE),
+            Content::Score { .. } => key!(SCORE),
+            Content::Selector { .. } => key!(SELECTOR),
+            Content::Keybind { .. } => key!(KEYBIND),
+            Content::Nbt { .. } => key!(NBT_PATH),
+            Content::Object { .. } => key!(OBJECT_TYPE),
         };
-        nbt.push(TYPE_K, Tag::String(ty));
+        nbt.push(key!(TYPE), Tag::String(ty));
         match &self.content {
             Content::Literal { content } => {
-                nbt.push(TEXT_K, content.serialize());
+                nbt.push(key!(TEXT), content.serialize());
             }
             Content::Translatable {
                 key,
                 fallback,
                 args,
             } => {
-                nbt.push(TRANSLATE_K, key.serialize());
+                nbt.push(key!(TRANSLATE), key.serialize());
                 if let Some(f) = fallback {
-                    nbt.push(FALLBACK_K, f.serialize());
+                    nbt.push(key!(FALLBACK), f.serialize());
                 }
                 if !args.is_empty() {
                     let mut vec = Vec::with_capacity(args.len());
@@ -434,24 +397,24 @@ impl Serialize for TextComponent {
                             _ => unreachable!(),
                         }
                     }
-                    nbt.push(TRANSLATE_WITH_K, Tag::List(ListTag::Compound(vec)));
+                    nbt.push(key!(TRANSLATE_WITH), Tag::List(ListTag::Compound(vec)));
                 }
             }
             Content::Score { name, objective } => {
                 let score = vec![
-                    (SCORE_NAME_K, name.serialize()),
-                    (SCORE_OBJECTIVE_K, objective.serialize()),
+                    (key!(SCORE_NAME), name.serialize()),
+                    (key!(SCORE_OBJECTIVE), objective.serialize()),
                 ];
-                nbt.push(SCORE_K, Tag::Compound(CompoundTag::from(score)));
+                nbt.push(key!(SCORE), Tag::Compound(CompoundTag::from(score)));
             }
             Content::Selector { pattern, separator } => {
-                nbt.push(SELECTOR_K, pattern.serialize());
+                nbt.push(key!(SELECTOR), pattern.serialize());
                 if let Some(s) = separator {
-                    nbt.push(SEPARATOR_K, s.serialize());
+                    nbt.push(key!(SEPARATOR), s.serialize());
                 }
             }
             Content::Keybind { keybind } => {
-                nbt.push(KEYBIND_K, keybind.serialize());
+                nbt.push(key!(KEYBIND), keybind.serialize());
             }
             Content::Nbt {
                 nbt_path,
@@ -460,81 +423,85 @@ impl Serialize for TextComponent {
                 separator,
                 content,
             } => {
-                nbt.push(NBT_PATH_K, nbt_path.serialize());
+                nbt.push(key!(NBT_PATH), nbt_path.serialize());
                 if *interpreting {
-                    nbt.push(NBT_INTERPRET_K, interpreting.serialize());
+                    nbt.push(key!(NBT_INTERPRET), interpreting.serialize());
                 }
                 if *plain {
-                    nbt.push(NBT_PLAIN_K, plain.serialize());
+                    nbt.push(key!(NBT_PLAIN), plain.serialize());
                 }
                 if let Some(s) = separator {
-                    nbt.push(SEPARATOR_K, s.serialize());
+                    nbt.push(key!(SEPARATOR), s.serialize());
                 }
                 let source = match content {
-                    NbtContent::Block { .. } => NBT_BLOCK_K,
-                    NbtContent::Entity { .. } => NBT_ENTITY_K,
-                    NbtContent::Storage { .. } => NBT_STORAGE_K,
+                    NbtContent::Block { .. } => key!(NBT_BLOCK),
+                    NbtContent::Entity { .. } => key!(NBT_ENTITY),
+                    NbtContent::Storage { .. } => key!(NBT_STORAGE),
                 };
-                nbt.push(NBT_SOURCE_K, Tag::String(source));
+                nbt.push(key!(NBT_SOURCE), Tag::String(source));
                 match content {
-                    NbtContent::Block { pos } => nbt.push(NBT_BLOCK_K, pos.serialize()),
-                    NbtContent::Entity { selector } => nbt.push(NBT_ENTITY_K, selector.serialize()),
-                    NbtContent::Storage { storage } => nbt.push(NBT_STORAGE_K, storage.serialize()),
+                    NbtContent::Block { pos } => nbt.push(key!(NBT_BLOCK), pos.serialize()),
+                    NbtContent::Entity { selector } => {
+                        nbt.push(key!(NBT_ENTITY), selector.serialize())
+                    }
+                    NbtContent::Storage { storage } => {
+                        nbt.push(key!(NBT_STORAGE), storage.serialize())
+                    }
                 }
             }
             Content::Object { content, fallback } => match content {
                 ObjectInfo::Atlas { atlas, sprite } => {
-                    nbt.push(OBJECT_TYPE_K, Tag::String(OBJECT_ATLAS_K));
-                    nbt.push(OBJECT_ATLAS_K, atlas.serialize());
-                    nbt.push(OBJECT_SPRITE_K, sprite.serialize());
+                    nbt.push(key!(OBJECT_TYPE), Tag::String(key!(OBJECT_ATLAS)));
+                    nbt.push(key!(OBJECT_ATLAS), atlas.serialize());
+                    nbt.push(key!(OBJECT_SPRITE), sprite.serialize());
                     if let Some(f) = fallback {
-                        nbt.push(FALLBACK_K, f.serialize());
+                        nbt.push(key!(FALLBACK), f.serialize());
                     }
                 }
                 ObjectInfo::Player { player, hat } => {
-                    nbt.push(OBJECT_TYPE_K, Tag::String(OBJECT_PLAYER_K));
-                    nbt.push(OBJECT_PLAYER_K, player.serialize());
+                    nbt.push(key!(OBJECT_TYPE), Tag::String(key!(OBJECT_PLAYER)));
+                    nbt.push(key!(OBJECT_PLAYER), player.serialize());
                     if !hat {
-                        nbt.push(OBJECT_HAT_K, hat.serialize());
+                        nbt.push(key!(OBJECT_HAT), hat.serialize());
                     }
                     if let Some(f) = fallback {
-                        nbt.push(FALLBACK_K, f.serialize());
+                        nbt.push(key!(FALLBACK), f.serialize());
                     }
                 }
             },
         }
         if let Some(text_color) = self.style.color.color() {
-            nbt.push(COLOR_K, text_color.serialize());
+            nbt.push(key!(COLOR), text_color.serialize());
         }
         if let Some(shadow_color) = self.style.color.shadow_color() {
-            nbt.push(SHADOW_COLOR_K, shadow_color.serialize());
+            nbt.push(key!(SHADOW_COLOR), shadow_color.serialize());
         }
         if let Some(bold) = self.style.decorations.bold() {
-            nbt.push(BOLD_K, bold.serialize());
+            nbt.push(key!(BOLD), bold.serialize());
         }
         if let Some(italic) = self.style.decorations.italic() {
-            nbt.push(ITALIC_K, italic.serialize());
+            nbt.push(key!(ITALIC), italic.serialize());
         }
         if let Some(underlined) = self.style.decorations.underlined() {
-            nbt.push(UNDERLINED_K, underlined.serialize());
+            nbt.push(key!(UNDERLINED), underlined.serialize());
         }
         if let Some(strikethrough) = self.style.decorations.strikethrough() {
-            nbt.push(STRIKETHROUGH_K, strikethrough.serialize());
+            nbt.push(key!(STRIKETHROUGH), strikethrough.serialize());
         }
         if let Some(obfuscated) = self.style.decorations.obfuscated() {
-            nbt.push(OBFUSCATED_K, obfuscated.serialize());
+            nbt.push(key!(OBFUSCATED), obfuscated.serialize());
         }
         if let Some(click_event) = self.style.click_event.as_ref() {
-            nbt.push(CLICK_EVENT_K, click_event.serialize());
+            nbt.push(key!(CLICK_EVENT), click_event.serialize());
         }
         if let Some(hover_event) = self.style.hover_event.as_ref() {
-            nbt.push(HOVER_EVENT_K, hover_event.serialize());
+            nbt.push(key!(HOVER_EVENT), hover_event.serialize());
         }
         if let Some(insertion) = self.style.insertion.as_ref() {
-            nbt.push(INSERTION_K, insertion.serialize());
+            nbt.push(key!(INSERTION), insertion.serialize());
         }
         if let Some(font) = self.style.font.as_ref() {
-            nbt.push(FONT_K, font.serialize());
+            nbt.push(key!(FONT), font.serialize());
         }
         if !self.siblings.is_empty() {
             let mut vec = Vec::with_capacity(self.siblings.len());
@@ -544,7 +511,7 @@ impl Serialize for TextComponent {
                     _ => unreachable!(),
                 }
             }
-            nbt.push(EXTRA_K, Tag::List(ListTag::Compound(vec)));
+            nbt.push(key!(EXTRA), Tag::List(ListTag::Compound(vec)));
         }
         Tag::Compound(nbt)
     }

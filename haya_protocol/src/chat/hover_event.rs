@@ -17,17 +17,6 @@ const ID: &str = "id";
 const SHOW_ENTITY_UUID: &str = "uuid";
 const SHOW_ENTITY_NAME: &str = "name";
 
-const ACTION_K: StringTag = key(ACTION);
-const SHOW_TEXT_K: StringTag = key(SHOW_TEXT);
-const SHOW_ITEM_K: StringTag = key(SHOW_ITEM);
-const SHOW_ENTITY_K: StringTag = key(SHOW_ENTITY);
-const SHOW_TEXT_VALUE_K: StringTag = key(SHOW_TEXT_VALUE);
-const SHOW_ITEM_COUNT_K: StringTag = key(SHOW_ITEM_COUNT);
-const SHOW_ITEM_COMPONENTS_K: StringTag = key(SHOW_ITEM_COMPONENTS);
-const ID_K: StringTag = key(ID);
-const SHOW_ENTITY_UUID_K: StringTag = key(SHOW_ENTITY_UUID);
-const SHOW_ENTITY_NAME_K: StringTag = key(SHOW_ENTITY_NAME);
-
 #[derive(Clone)]
 pub enum HoverEvent {
     Entity(Box<ShowEntity>),
@@ -38,11 +27,11 @@ pub enum HoverEvent {
 impl Serialize for HoverEvent {
     fn serialize(&self) -> Tag {
         let action = match self {
-            Self::Entity(..) => SHOW_ENTITY_K,
-            Self::Item(..) => SHOW_ITEM_K,
-            Self::Text(..) => SHOW_TEXT_K,
+            Self::Entity(..) => key!(SHOW_ENTITY),
+            Self::Item(..) => key!(SHOW_ITEM),
+            Self::Text(..) => key!(SHOW_TEXT),
         };
-        let action1 = (ACTION_K, Tag::String(action));
+        let action1 = (key!(ACTION), Tag::String(action));
         let cap = match self {
             Self::Entity(show_entity) => {
                 if show_entity.name.is_some() {
@@ -60,23 +49,23 @@ impl Serialize for HoverEvent {
         vec.push(action1);
         match self {
             Self::Entity(show_entity) => {
-                vec.push((ID_K, show_entity.id.serialize()));
-                vec.push((SHOW_ENTITY_UUID_K, show_entity.uuid.serialize()));
+                vec.push((key!(ID), show_entity.id.serialize()));
+                vec.push((key!(SHOW_ENTITY_UUID), show_entity.uuid.serialize()));
                 if let Some(name) = show_entity.name.as_ref() {
-                    vec.push((SHOW_ENTITY_NAME_K, name.serialize()))
+                    vec.push((key!(SHOW_ENTITY_NAME), name.serialize()))
                 }
             }
             Self::Item(show_item) => {
-                vec.push((ID_K, show_item.id.serialize()));
+                vec.push((key!(ID), show_item.id.serialize()));
                 if let Some(count) = &show_item.count {
-                    vec.push((SHOW_ITEM_COUNT_K, count.serialize()));
+                    vec.push((key!(SHOW_ITEM_COUNT), count.serialize()));
                 }
                 if let Some(components) = &show_item.components {
-                    vec.push((SHOW_ITEM_COMPONENTS_K, components.serialize()));
+                    vec.push((key!(SHOW_ITEM_COMPONENTS), components.serialize()));
                 }
             }
             Self::Text(show_text) => {
-                vec.push((SHOW_TEXT_VALUE_K, show_text.value.serialize()));
+                vec.push((key!(SHOW_TEXT_VALUE), show_text.value.serialize()));
             }
         }
         Tag::Compound(CompoundTag::from(vec))
