@@ -501,6 +501,10 @@ fn handle_recv(nw: &mut NetworkWorker, user_data: u64, flags: u32, result: i32) 
         on_close(c, &mut nw.ext, &mut nw.backlog, user_data);
     } else if result == 0 {
         c.eof = true;
+    } else if !c.recv_s {
+        c.rc += 1;
+        c.starved = true;
+        nw.starved.push_back(user_data);
     }
 }
 
