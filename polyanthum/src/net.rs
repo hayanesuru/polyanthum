@@ -381,7 +381,6 @@ impl NetworkWorker {
             && !c.eof
         {
             if !c.send_s {
-                debug!("retrying send entity={entity}");
                 let buf = c.send.flush();
                 let n = ext(ExtOp::Send, &mut self.ext, entity);
                 op(

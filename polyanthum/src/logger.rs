@@ -251,6 +251,13 @@ impl Log for Logger {
         } else {
             ""
         };
+        #[cfg(debug_assertions)]
+        if record.level() == log::Level::Debug
+            && let Some(p) = record.module_path()
+            && (p.starts_with("ureq") || p.starts_with("rustls"))
+        {
+            return;
+        }
         let mut buf = self.0.lock();
         buf.reserve(128);
         buf.extend(c);
