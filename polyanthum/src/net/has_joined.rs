@@ -1,4 +1,4 @@
-use crate::net::{LoginState, NetworkState, NetworkWorker, oserr};
+use crate::net::{LoginState, NetworkState, NetworkWorker, PacketSender, oserr};
 use alloc::sync::Arc;
 use haya_collection::List;
 use haya_protocol::ComponentJson;
@@ -17,6 +17,11 @@ pub fn handle_has_joined(nw: &mut NetworkWorker, user_data: u64, result: i32) {
             return;
         }
     };
+    let mut w = PacketSender {
+        w: &mut c.send,
+        c: &mut nw.compressor,
+    };
+
     let conn = &mut c.conn;
     let cb = match conn.has_joined.as_ref() {
         Some(x) => match x.get() {
@@ -66,27 +71,21 @@ pub fn handle_has_joined(nw: &mut NetworkWorker, user_data: u64, result: i32) {
                 .collect::<Vec<_>>();
 
             if nw.c.network_compression_threshold >= 0 {
-                c.send.write(
-                    &LoginCompression {
-                        compression_threshold: nw.c.network_compression_threshold as u32,
-                    },
-                    &mut nw.compressor,
-                );
-                c.send.enable_compress(nw.c.network_compression_threshold);
+                w.write(&LoginCompression {
+                    compression_threshold: nw.c.network_compression_threshold as u32,
+                });
+                w.w.enable_compress(nw.c.network_compression_threshold);
                 c.recv.enable_compress();
             }
 
-            c.send.write(
-                &LoginFinished {
-                    game_profile: GameProfileRef {
-                        id: resp.id,
-                        name: Utf8(&profile.name),
-                        properties: PropertyMapRef(List::Borrowed(&properties)),
-                    },
-                    session_id: resp.id,
+            w.write(&LoginFinished {
+                game_profile: GameProfileRef {
+                    id: resp.id,
+                    name: Utf8(&profile.name),
+                    properties: PropertyMapRef(List::Borrowed(&properties)),
                 },
-                &mut nw.compressor,
-            );
+                session_id: resp.id,
+            });
             conn.profile = Some(profile);
 
             conn.state = NetworkState::Login(LoginState::Switch);
@@ -94,14 +93,11 @@ pub fn handle_has_joined(nw: &mut NetworkWorker, user_data: u64, result: i32) {
         _ => {
             debug!("authentication failed entity={user_data} {}", oserr(result));
             if conn.state == NetworkState::Login(LoginState::Auth) {
-                c.send.write(
-                    &LoginDisconnect {
-                        reason: ComponentJson(Utf8(
-                            "{\"translate\":\"multiplayer.disconnect.unverified_username\"}",
-                        )),
-                    },
-                    &mut nw.compressor,
-                );
+                w.write(&LoginDisconnect {
+                    reason: ComponentJson(Utf8(
+                        "{\"translate\":\"multiplayer.disconnect.unverified_username\"}",
+                    )),
+                });
             }
             conn.state = NetworkState::Disconnect;
         }
