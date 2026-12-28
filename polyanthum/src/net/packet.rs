@@ -1,4 +1,5 @@
 use crate::cfb8::Key;
+use crate::net::handle::Handler;
 use haya_protocol::types::Id;
 use mser::{Error, Read, Reader, V21, Write, write_unchecked};
 
@@ -36,7 +37,7 @@ impl PacketReader {
         &mut self,
         s: &mut [u8],
         dec: &mut Decompressor,
-        mut h: impl super::H,
+        mut h: impl Handler,
     ) -> Result<(), Error> {
         if let Some(dec) = &self.key {
             dec.decode(&mut self.iv, s);

@@ -1,22 +1,16 @@
-use crate::net::op_data::OpData;
 use crate::net::packet::{PacketReader, PacketWriter};
 use crate::net::{
     Connection, ConnectionAndCodec, ExtOp, NetworkState, NetworkWorker, accept, ext, fd, op, oserr,
 };
 use core::net::{Ipv6Addr, SocketAddr};
-use io_uring::{cqueue, opcode, squeue};
+use io_uring::{cqueue, opcode};
 use std::net::TcpStream;
 use std::os::fd::FromRawFd;
 
-pub fn handle_accept(
-    nw: &mut NetworkWorker,
-    sq: &mut squeue::SubmissionQueue,
-    result: i32,
-    flags: u32,
-) {
+pub fn handle_accept(nw: &mut NetworkWorker, result: i32, flags: u32) {
     if !cqueue::more(flags) {
         if result >= 0 {
-            accept(nw, sq);
+            accept(nw);
         } else if matches!(
             -result,
             libc::EBUSY
@@ -58,30 +52,24 @@ pub fn handle_accept(
 
     let entry = nw.connections.vacant_entry();
     let k = entry.key() as u64;
-    unsafe {
-        const VAL: libc::c_int = 1;
-        op(
-            opcode::SetSockOpt::new(
-                fd(&so),
-                libc::SOL_TCP as _,
-                libc::TCP_NODELAY as _,
-                &VAL as *const libc::c_int as *const libc::c_void,
-                4,
-            )
-            .build(),
-            ext(ExtOp::SetSockOpt, &mut nw.ext, k),
-            sq,
-            &mut nw.backlog,
-        );
-    }
+    const VAL: libc::c_int = 1;
+    op(
+        opcode::SetSockOpt::new(
+            fd(&so),
+            libc::SOL_TCP as _,
+            libc::TCP_NODELAY as _,
+            &VAL as *const libc::c_int as *const libc::c_void,
+            4,
+        )
+        .build(),
+        ext(ExtOp::SetSockOpt, &mut nw.ext, k),
+        &mut nw.backlog,
+    );
     let c = Connection {
-        so: Some(so),
         ip,
         port,
         profile: None,
         state: NetworkState::Handshake,
-        recv_op: OpData::NONE,
-        send_op: OpData::NONE,
         challenge: [0; 4],
         unique_id: nw.next_id,
         has_joined: None,
@@ -90,7 +78,17 @@ pub fn handle_accept(
     let conn = ConnectionAndCodec {
         recv: PacketReader::new(Vec::new()),
         send: PacketWriter::new(Vec::new()),
+        so: Some(so),
         conn: c,
+        starved: false,
+        eof: false,
+        queue: 0,
+        recv_s: false,
+        send_op: 0,
+        send_s: false,
+        close_s: false,
+        close: false,
+        rc: 1,
     };
     info!(
         "accept ip={}, port={}, entity={}",
