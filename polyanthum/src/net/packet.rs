@@ -83,10 +83,11 @@ impl PacketReader {
                     if uncompressed > self.scratch.len() {
                         self.scratch.resize(uncompressed, 0);
                     }
-                    if dec.decompress(body, &mut self.scratch[0..uncompressed]) != uncompressed {
+                    let out = &mut self.scratch[0..uncompressed];
+                    if dec.decompress(body, out) != uncompressed {
                         return Err(Error);
                     }
-                    f = &self.scratch;
+                    f = out;
                 }
             }
             h.handle(f)?;
