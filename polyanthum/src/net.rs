@@ -490,13 +490,14 @@ fn handle_recv(nw: &mut NetworkWorker, user_data: u64, flags: u32, result: i32) 
     if c.close {
         return;
     }
-    if result == -libc::ECANCELED {
-    } else if result == -libc::ENOBUFS {
+    if result == -libc::ENOBUFS {
         c.rc += 1;
         c.starved = true;
         nw.starved.push_back(user_data);
     } else if result < 0 {
-        warn!("recv failed entity={user_data} {}", oserr(result));
+        if result != -libc::ECANCELED {
+            warn!("recv failed entity={user_data} {}", oserr(result));
+        }
         on_close(c, &mut nw.ext, &mut nw.backlog, user_data);
     } else if result == 0 {
         c.eof = true;
@@ -533,8 +534,10 @@ fn handle_send(nw: &mut NetworkWorker, user_data: u64, result: i32) {
     if c.close {
         return;
     }
-    if result == -libc::ECANCELED {
-    } else if result < 0 {
+    if result < 0 {
+        if result != -libc::ECANCELED {
+            warn!("recv failed entity={user_data} {}", oserr(result));
+        }
         warn!("send failed entity={user_data} {}", oserr(result));
         on_close(c, &mut nw.ext, &mut nw.backlog, user_data);
     } else if result == 0 {
