@@ -420,16 +420,17 @@ impl NetworkWorker {
                 && let Some(so) = conn.so.as_ref()
             {
                 conn.rc -= 1;
-                conn.rc += 1;
-
-                conn.starved = false;
-                conn.recv_s = true;
-                op(
-                    opcode::RecvMulti::new(fd(so), self.buf.group()).build(),
-                    user_data,
-                    &mut self.backlog,
-                );
-                b -= 1;
+                if !conn.close {
+                    conn.rc += 1;
+                    conn.starved = false;
+                    conn.recv_s = true;
+                    op(
+                        opcode::RecvMulti::new(fd(so), self.buf.group()).build(),
+                        user_data,
+                        &mut self.backlog,
+                    );
+                    b -= 1;
+                }
             } else {
                 break;
             }

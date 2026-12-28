@@ -62,6 +62,7 @@ pub fn handle_packets(nw: &mut NetworkWorker, user_data: u64, bid: u16, len: u32
         },
     };
     c.queue -= 1;
+    c.rc -= 1;
     let conn = &mut c.conn;
     let mut s = unsafe { nw.buf.get(bid as usize, len as usize) };
     loop {
