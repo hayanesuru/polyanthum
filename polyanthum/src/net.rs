@@ -2,10 +2,10 @@ mod accept;
 mod buf;
 mod cancel;
 mod configuration;
+mod handle;
 mod handshake;
 mod has_joined;
 mod login;
-mod op_data;
 mod packet;
 mod status;
 
@@ -16,7 +16,6 @@ use crate::net::accept::handle_accept;
 use crate::net::buf::Buf;
 use crate::net::cancel::{handle_cancel_recv, handle_cancel_send, handle_close, on_close};
 use crate::net::has_joined::handle_has_joined;
-use crate::net::op_data::OpData;
 use crate::net::packet::{Compressor, Decompressor, PacketReader, PacketWriter};
 use crate::rng::WyRand;
 use crate::signal::{running, stop};
@@ -32,7 +31,7 @@ use mser::Write;
 use slab::Slab;
 use std::io::{Error, Result};
 use std::net::{TcpListener, TcpStream};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, IntoRawFd};
 use std::sync::{OnceLock, mpsc};
 use std::time::SystemTime;
 
@@ -60,10 +59,11 @@ impl<'a> PacketSender<'a> {
 pub struct NetworkWorker {
     listener: TcpListener,
     accept_retry: bool,
-    recv_retry: Vec<(u64, u64)>,
     backlog: VecDeque<squeue::Entry>,
     connections: Slab<ConnectionAndCodec>,
     buf: Buf,
+    queue: VecDeque<(u64, u16, u32)>,
+    starved: VecDeque<u64>,
     ext: Slab<(u64, ExtOp)>,
     c: Config,
     status: String,
@@ -84,24 +84,32 @@ enum ExtOp {
     CancelRecv,
     CancelSend,
     SetSockOpt,
+    /// Weak
     HasJoined,
 }
 
 struct ConnectionAndCodec {
+    so: Option<TcpStream>,
     recv: PacketReader,
     send: PacketWriter,
+    starved: bool,
+    eof: bool,
+    queue: u32,
+    recv_s: bool,
+    send_op: u64,
+    send_s: bool,
+    close_s: bool,
+    close: bool,
+    rc: u32,
     conn: Connection,
 }
 
 struct Connection {
-    so: Option<TcpStream>,
     ip: Ipv6Addr,
     port: u16,
     state: NetworkState,
     profile: Option<GameProfile>,
     challenge: [u8; 4],
-    recv_op: OpData,
-    send_op: OpData,
     unique_id: u64,
     has_joined: Option<Arc<OnceLock<HasJoinedCallback>>>,
 }
@@ -112,10 +120,8 @@ pub enum NetworkState {
     Status,
     Login(LoginState),
     Configuration,
-    #[allow(dead_code)]
     Play,
     Disconnect,
-    Close,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -142,16 +148,9 @@ fn ext(op: ExtOp, ext: &mut Slab<(u64, ExtOp)>, user_data: u64) -> u64 {
     ext
 }
 
-unsafe fn op(
-    mut e: squeue::Entry,
-    user_data: u64,
-    sq: &mut squeue::SubmissionQueue,
-    backlog: &mut VecDeque<squeue::Entry>,
-) {
+fn op(mut e: squeue::Entry, user_data: u64, backlog: &mut VecDeque<squeue::Entry>) {
     e.set_user_data(user_data);
-    if !backlog.is_empty() || unsafe { sq.push(&e).is_err() } {
-        backlog.push_back(e);
-    }
+    backlog.push_back(e);
 }
 
 impl NetworkHandler {
@@ -197,7 +196,6 @@ impl NetworkHandler {
         let mut nw = NetworkWorker {
             listener,
             accept_retry: true,
-            recv_retry: Vec::new(),
             backlog,
             connections: Slab::with_capacity(4096),
             buf,
@@ -216,6 +214,8 @@ impl NetworkHandler {
             http,
             fd: Fd(ring.as_raw_fd()),
             next_id: 0,
+            queue: VecDeque::new(),
+            starved: VecDeque::new(),
         };
         status::create_status(&mut nw.status, nw.c.max_players, 0, &nw.c.motd, false);
         Ok(Self { ring, nw })
@@ -251,13 +251,14 @@ impl NetworkHandler {
                     return;
                 }
             };
-            self.nw.tick(timeout, &mut s, &mut sq, &mut cq);
+            self.nw.wait(timeout, &mut s, &mut sq, &mut cq);
+            self.nw.tick_conn();
         }
     }
 }
 
 impl NetworkWorker {
-    fn tick(
+    fn wait(
         &mut self,
         timeout: Duration,
         sub: &mut Submitter,
@@ -267,25 +268,21 @@ impl NetworkWorker {
         let timespec = Timespec::new()
             .sec(timeout.as_secs())
             .nsec(timeout.subsec_nanos());
-        unsafe {
-            op(
-                opcode::Timeout::new(&timespec)
-                    .flags(TimeoutFlags::REALTIME | TimeoutFlags::ABS)
-                    .build(),
-                TICK,
-                sq,
-                &mut self.backlog,
-            )
-        }
+        op(
+            opcode::Timeout::new(&timespec)
+                .flags(TimeoutFlags::REALTIME | TimeoutFlags::ABS)
+                .build(),
+            TICK,
+            &mut self.backlog,
+        );
+
         if self.accept_retry {
             self.accept_retry = false;
-            accept(self, sq);
+            accept(self);
         }
 
         let mut ready = false;
         loop {
-            // drain deferred ops in order before waiting, including those
-            // left by the previous tick, so none wait behind unrelated I/O
             loop {
                 sq.sync();
                 while self
@@ -297,12 +294,12 @@ impl NetworkWorker {
                 if self.backlog.is_empty() {
                     break;
                 }
-                // queue full, let the kernel consume it to make room
                 match sub.submit() {
                     Ok(n) if n > 0 => (),
                     _ => break,
                 }
             }
+
             // get events require 1
             match sub.submit_and_wait(1) {
                 Ok(0) => (),
@@ -325,40 +322,121 @@ impl NetworkWorker {
                 let id = entry.user_data();
                 let result = entry.result();
                 let flags = entry.flags();
-                if (id & EXT) == 0 {
-                    handle_read(self, sq, id, flags, result);
-                } else if id == LISTENER {
-                    handle_accept(self, sq, result, flags);
+
+                if id == LISTENER {
+                    handle_accept(self, result, flags);
                 } else if id == TICK {
                     ready = true;
                     if result == -libc::ETIME {
                     } else if result < 0 {
                         warn!("tick timeout failed {}", oserr(result));
                     }
+                } else if (id & EXT) == 0 {
+                    handle_recv(self, id, flags, result);
+                    self.advance(id);
                 } else if let Some(&(entity, e)) = self.ext.get((id & !EXT) as usize) {
-                    match e {
-                        ExtOp::Send => handle_send(self, sq, entity, result),
-                        ExtOp::Close => handle_close(self, entity, result),
-                        ExtOp::CancelRecv => handle_cancel_recv(self, sq, entity, result),
-                        ExtOp::CancelSend => handle_cancel_send(self, sq, entity, result),
-                        ExtOp::SetSockOpt => handle_setsockopt(self, sq, entity, result),
-                        ExtOp::HasJoined => handle_has_joined(self, sq, entity, result),
-                    }
+                    self.dispatch(result, entity, e);
                     if !cqueue::more(flags) {
                         let _ = self.ext.try_remove((id & !EXT) as usize);
                     }
+                    self.advance(entity);
                 } else {
-                    debug!("invalid key {}", id & !EXT);
+                    warn!("invalid key {}", id & !EXT);
                 }
             }
-            while let Some((user_data, unique_id)) = self.recv_retry.pop() {
-                recv_multi(self, sq, user_data, unique_id);
+            while let Some((entity, bid, len)) = self.queue.pop_front() {
+                handle::handle_packets(self, entity, bid, len);
+                self.advance(entity);
             }
+            self.recv_multi();
             cq.sync();
             if ready {
-                self.tick_conn();
                 return;
             }
+        }
+    }
+
+    fn dispatch(&mut self, result: i32, entity: u64, e: ExtOp) {
+        match e {
+            ExtOp::Send => handle_send(self, entity, result),
+            ExtOp::Close => handle_close(self, entity, result),
+            ExtOp::CancelRecv => handle_cancel_recv(self, entity, result),
+            ExtOp::CancelSend => handle_cancel_send(self, entity, result),
+            ExtOp::SetSockOpt => handle_setsockopt(self, entity, result),
+            ExtOp::HasJoined => handle_has_joined(self, entity, result),
+        }
+    }
+
+    fn advance(&mut self, entity: u64) {
+        let c = match self.connections.get_mut(entity as usize) {
+            Some(c) => c,
+            _ => return,
+        };
+        if c.eof && c.queue == 0 {
+            on_close(c, &mut self.ext, &mut self.backlog, entity);
+        }
+        if !c.close
+            && !c.send.is_empty()
+            && let Some(so) = c.so.as_ref()
+            && !c.eof
+        {
+            if !c.send_s {
+                debug!("retrying send entity={entity}");
+                let buf = c.send.flush();
+                let n = ext(ExtOp::Send, &mut self.ext, entity);
+                op(
+                    opcode::Send::new(fd(so), buf.as_ptr(), buf.len() as u32).build(),
+                    n,
+                    &mut self.backlog,
+                );
+                c.send_op = n;
+                c.send_s = true;
+                c.rc += 1;
+            }
+        } else if let NetworkState::Disconnect = c.conn.state
+            && !c.close
+        {
+            on_close(c, &mut self.ext, &mut self.backlog, entity);
+        }
+        if !c.close || c.close_s || c.rc != 0 {
+            return;
+        }
+        c.close_s = true;
+        if let Some(so) = c.so.take() {
+            op(
+                opcode::Close::new(Fd(so.into_raw_fd())).build(),
+                ext(ExtOp::Close, &mut self.ext, entity),
+                &mut self.backlog,
+            );
+        }
+    }
+
+    fn recv_multi(&mut self) {
+        let mut b = self.buf.free();
+        while b > 0 {
+            let Some(user_data) = self.starved.pop_front() else {
+                break;
+            };
+            let Some(conn) = self.connections.get_mut(user_data as usize) else {
+                continue;
+            };
+            let Some(so) = conn.so.as_ref() else { continue };
+            conn.rc -= 1;
+            if conn.close {
+                self.advance(user_data);
+                continue;
+            }
+            conn.starved = false;
+            if !conn.recv_s {
+                conn.rc += 1;
+                conn.recv_s = true;
+                op(
+                    opcode::RecvMulti::new(fd(so), self.buf.group()).build(),
+                    user_data,
+                    &mut self.backlog,
+                );
+            }
+            b -= 1;
         }
     }
 
@@ -371,327 +449,106 @@ impl NetworkWorker {
     }
 }
 
-fn accept(nw: &mut NetworkWorker, sq: &mut squeue::SubmissionQueue) {
-    unsafe {
-        op(
-            opcode::AcceptMulti::new(Fd(nw.listener.as_raw_fd())).build(),
-            LISTENER,
-            sq,
-            &mut nw.backlog,
-        )
-    }
+fn accept(nw: &mut NetworkWorker) {
+    op(
+        opcode::AcceptMulti::new(Fd(nw.listener.as_raw_fd())).build(),
+        LISTENER,
+        &mut nw.backlog,
+    )
 }
 
-fn recv_multi(
-    nw: &mut NetworkWorker,
-    sq: &mut squeue::SubmissionQueue,
-    user_data: u64,
-    unique_id: u64,
-) {
-    let conn2 = match nw.connections.get_mut(user_data as usize) {
-        Some(x) => x,
-        None => return,
-    };
-    let conn = &mut conn2.conn;
-    if conn.unique_id != unique_id
-        || matches!(conn.state, NetworkState::Close | NetworkState::Disconnect)
-        || conn.recv_op.is_some()
-    {
-        return;
+fn handle_recv(nw: &mut NetworkWorker, user_data: u64, flags: u32, result: i32) {
+    let bid = cqueue::buffer_select(flags);
+    if bid.is_some() {
+        nw.buf.take();
     }
-    let Some(so) = conn.so.as_ref() else {
-        return;
-    };
-    debug!("retrying recv entity={user_data}");
-    conn.recv_op = OpData::new(user_data);
-    unsafe {
-        op(
-            opcode::RecvMulti::new(fd(so), nw.buf.group()).build(),
-            user_data,
-            sq,
-            &mut nw.backlog,
-        );
-    }
-}
-
-fn handle_read(
-    nw: &mut NetworkWorker,
-    sq: &mut squeue::SubmissionQueue,
-    user_data: u64,
-    flags: u32,
-    result: i32,
-) {
-    let conn2 = match nw.connections.get_mut(user_data as usize) {
+    let c = match nw.connections.get_mut(user_data as usize) {
         Some(x) => x,
-        None => {
-            if let Some(group) = cqueue::buffer_select(flags) {
-                unsafe { nw.buf.add(group) }
+        None => match bid {
+            Some(group) => unsafe {
+                nw.buf.add(group);
+                return;
+            },
+            _ => {
+                warn!("invalid key entity={user_data}");
+                return;
             }
-            warn!("invalid key entity={user_data}");
-            return;
-        }
+        },
     };
-    let conn = &mut conn2.conn;
     if !cqueue::more(flags) {
-        conn.recv_op = OpData::NONE;
+        c.rc -= 1;
+        c.recv_s = false;
     }
-
-    let closing = NetworkState::Close == conn.state;
-    if result == -libc::ECANCELED {
-        debug!("recv canceled entity={user_data}");
-        conn.state = NetworkState::Close;
-    } else if result == -libc::ENOBUFS {
-        debug!("no buffer space entity={user_data}");
-    } else if result < 0 {
-        debug!("recv failed entity={user_data} {}", oserr(result));
-        conn.state = NetworkState::Close;
-    } else if result == 0 {
-        debug!("read closed entity={user_data}");
-        conn.state = NetworkState::Close;
-    }
-
-    if let Some(group) = cqueue::buffer_select(flags)
-        && result >= 0
-    {
-        let mut s = unsafe { nw.buf.get(group as usize, result as usize) };
-        loop {
-            let prev = conn.state;
-            let w = PacketSender {
-                w: &mut conn2.send,
-                c: &mut nw.compressor,
-            };
-            match conn.state {
-                NetworkState::Handshake => {
-                    let h = handshake::Handler {
-                        state: &mut conn.state,
-                        allow_transfer: nw.c.allow_transfer,
-                    };
-                    match conn2.recv.read(s, &mut nw.decompressor, h) {
-                        Ok(_) => {}
-                        Err(_) => {
-                            debug!("protocol error");
-                            conn.state = NetworkState::Close;
-                        }
-                    };
-                }
-                NetworkState::Status => {
-                    let h = status::Handler {
-                        w,
-                        status: &nw.status,
-                    };
-                    match conn2.recv.read(s, &mut nw.decompressor, h) {
-                        Ok(_) => {}
-                        Err(_) => {
-                            debug!("protocol error");
-                            conn.state = NetworkState::Close
-                        }
-                    };
-                }
-                NetworkState::Login(..) => {
-                    let mut secret_key = None;
-                    let mut enable_compress = false;
-                    let h = login::Handler {
-                        conn,
-                        w,
-                        rng: &mut nw.rng,
-                        der: &nw.der,
-                        key: &nw.key,
-                        secret_key: &mut secret_key,
-                        enable_compress: &mut enable_compress,
-                        http: &nw.http,
-                        online_mode: nw.c.online_mode,
-                        fd: nw.fd,
-                        ext: &mut nw.ext,
-                        user_data,
-                        threshold: nw.c.network_compression_threshold,
-                        prevent_proxy_connections: nw.c.prevent_proxy_connections,
-                    };
-                    match conn2.recv.read(s, &mut nw.decompressor, h) {
-                        Ok(_) => {}
-                        Err(_) => {
-                            debug!("protocol error");
-                            conn.state = NetworkState::Close
-                        }
-                    };
-                    if let Some(k) = secret_key {
-                        conn2.recv.enable_encryption(k);
-                    }
-                    if enable_compress {
-                        conn2.recv.enable_compress();
-                    }
-                }
-                NetworkState::Configuration => {
-                    conn.state = NetworkState::Close;
-                }
-                NetworkState::Play => {}
-                NetworkState::Disconnect => {}
-                NetworkState::Close => {}
-            }
-            if prev != conn.state {
-                s = &mut [];
-                continue;
-            } else {
-                break;
+    if let Some(group) = bid {
+        if result > 0 {
+            c.rc += 1;
+            c.queue += 1;
+            nw.queue.push_back((user_data, group, result as u32));
+        } else {
+            unsafe {
+                nw.buf.add(group);
             }
         }
-        unsafe { nw.buf.add(group) }
-    } else if result > 0 {
-        debug!("no buffer group entity={user_data}");
     }
-    if let NetworkState::Disconnect = conn.state
-        && conn2.send.is_empty()
-        && conn.send_op.is_none()
-    {
-        conn.state = NetworkState::Close;
-    }
-    if let NetworkState::Close = conn.state {
-        on_close(closing, conn, &mut nw.ext, &mut nw.backlog, sq, user_data);
+    if c.close {
         return;
     }
-    if !conn2.send.is_empty()
-        && conn.send_op.is_none()
-        && let Some(so) = conn.so.as_ref()
-    {
-        unsafe {
-            let n = ext(ExtOp::Send, &mut nw.ext, user_data);
-            let buf = conn2.send.flush();
-            op(
-                opcode::Send::new(fd(so), buf.as_ptr(), buf.len() as u32).build(),
-                n,
-                sq,
-                &mut nw.backlog,
-            );
-            conn.send_op = OpData::new(n);
+    if result == -libc::ENOBUFS {
+        c.rc += 1;
+        c.starved = true;
+        nw.starved.push_back(user_data);
+    } else if result < 0 {
+        if result != -libc::ECANCELED {
+            warn!("recv failed entity={user_data} {}", oserr(result));
         }
-    }
-    if !matches!(conn.state, NetworkState::Close | NetworkState::Disconnect) && !cqueue::more(flags)
-    {
-        let unique_id = conn.unique_id;
-        if result == -libc::ENOBUFS {
-            // retry on a later tick so the worker can return buffers first
-            nw.recv_retry.push((user_data, unique_id));
-        } else {
-            recv_multi(nw, sq, user_data, unique_id);
-        }
+        on_close(c, &mut nw.ext, &mut nw.backlog, user_data);
+    } else if result == 0 {
+        c.eof = true;
+    } else if !c.recv_s {
+        c.rc += 1;
+        c.starved = true;
+        nw.starved.push_back(user_data);
     }
 }
 
-fn handle_setsockopt(
-    nw: &mut NetworkWorker,
-    sq: &mut squeue::SubmissionQueue,
-    user_data: u64,
-    result: i32,
-) {
+fn handle_setsockopt(nw: &mut NetworkWorker, user_data: u64, result: i32) {
     if result < 0 {
         debug!("failed to set tcp_nodelay=1 {}", oserr(result));
     }
-    let conn2 = match nw.connections.get_mut(user_data as usize) {
+    let conn = match nw.connections.get_mut(user_data as usize) {
         Some(x) => x,
         None => {
             warn!("invalid key entity={user_data}");
             return;
         }
     };
-    let Some(so) = conn2.conn.so.as_ref() else {
+    conn.rc -= 1;
+    conn.rc += 1;
+    conn.starved = true;
+    nw.starved.push_back(user_data);
+}
+
+fn handle_send(nw: &mut NetworkWorker, user_data: u64, result: i32) {
+    let c = match nw.connections.get_mut(user_data as usize) {
+        Some(x) => x,
+        None => {
+            warn!("invalid key entity={user_data}");
+            return;
+        }
+    };
+    c.rc -= 1;
+    c.send_s = false;
+    if c.close {
         return;
-    };
-
-    unsafe {
-        op(
-            opcode::RecvMulti::new(fd(so), nw.buf.group()).build(),
-            user_data,
-            sq,
-            &mut nw.backlog,
-        );
-        conn2.conn.recv_op = OpData::new(user_data);
     }
-}
-
-fn handle_send(
-    nw: &mut NetworkWorker,
-    sq: &mut squeue::SubmissionQueue,
-    user_data: u64,
-    result: i32,
-) {
-    let conn2 = match nw.connections.get_mut(user_data as usize) {
-        Some(x) => x,
-        None => {
-            warn!("invalid key entity={user_data}");
-            return;
+    if result < 0 {
+        if result != -libc::ECANCELED {
+            warn!("send failed entity={user_data} {}", oserr(result));
         }
-    };
-    let conn = &mut conn2.conn;
-    conn.send_op = OpData::NONE;
-    let closing = NetworkState::Close == conn.state;
-    if result == -libc::ECANCELED {
-        debug!("send canceled entity={user_data}");
-        conn.state = NetworkState::Close;
-    } else if result < 0 {
-        error!("send data failed entity={user_data} {}", oserr(result));
-        conn.state = NetworkState::Close;
+        on_close(c, &mut nw.ext, &mut nw.backlog, user_data);
     } else if result == 0 {
-        debug!("write closed entity={user_data}");
-        conn.state = NetworkState::Close;
-    } else if !closing && let Some(so) = conn.so.as_ref() {
-        conn2.send.on_write(result as usize);
-        debug!("sent {result}");
-        if !conn2.send.is_empty() {
-            debug!("retrying send entity={user_data}");
-            let buf = conn2.send.flush();
-            let n = ext(ExtOp::Send, &mut nw.ext, user_data);
-            unsafe {
-                op(
-                    opcode::Send::new(fd(so), buf.as_ptr(), buf.len() as u32).build(),
-                    n,
-                    sq,
-                    &mut nw.backlog,
-                );
-            }
-            conn.send_op = OpData::new(n);
-        } else if let NetworkState::Disconnect = conn.state {
-            conn.state = NetworkState::Close;
-        }
-    }
-
-    if let NetworkState::Close = conn.state {
-        on_close(closing, conn, &mut nw.ext, &mut nw.backlog, sq, user_data);
-    }
-}
-
-trait H {
-    fn handle(&mut self, packet: &[u8]) -> core::result::Result<(), mser::Error>;
-    fn can_read(&self) -> bool;
-}
-
-impl H for handshake::Handler<'_> {
-    fn handle(&mut self, packet: &[u8]) -> core::result::Result<(), mser::Error> {
-        <Self as haya_protocol::serverbound::HandshakeHandler>::handle(
-            self,
-            mser::Reader::new(packet),
-        )
-    }
-
-    fn can_read(&self) -> bool {
-        matches!(*self.state, NetworkState::Handshake)
-    }
-}
-
-impl H for status::Handler<'_, '_> {
-    fn handle(&mut self, packet: &[u8]) -> core::result::Result<(), mser::Error> {
-        <Self as haya_protocol::serverbound::StatusHandler>::handle(self, mser::Reader::new(packet))
-    }
-
-    fn can_read(&self) -> bool {
-        true
-    }
-}
-
-impl H for login::Handler<'_> {
-    fn handle(&mut self, packet: &[u8]) -> core::result::Result<(), mser::Error> {
-        <Self as haya_protocol::serverbound::LoginHandler>::handle(self, mser::Reader::new(packet))
-    }
-
-    fn can_read(&self) -> bool {
-        matches!(self.conn.state, NetworkState::Login(..))
+        c.eof = true;
+    } else {
+        c.send.on_write(result as usize);
     }
 }

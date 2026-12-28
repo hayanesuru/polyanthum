@@ -1,4 +1,7 @@
-pub trait PacketType: mser::Write + for<'a> mser::Read<'a> + Clone + Copy + Eq {}
+pub trait PacketType:
+    mser::Write + for<'a> mser::Read<'a> + Clone + Copy + Eq + core::fmt::Display + core::fmt::Debug
+{
+}
 
 pub trait Id {
     type T: PacketType;

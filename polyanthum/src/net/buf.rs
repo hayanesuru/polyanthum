@@ -7,6 +7,7 @@ pub struct Buf {
     ring: MmapMut,
     tail: u16,
     n: u16,
+    free: u16,
 }
 
 impl Buf {
@@ -28,6 +29,7 @@ impl Buf {
             tail: 0,
             n: n as u16,
             m,
+            free: 0,
         };
         unsafe {
             for i in 0..buf.len() {
@@ -49,6 +51,14 @@ impl Buf {
         self.ring.as_ptr()
     }
 
+    pub fn take(&mut self) {
+        self.free -= 1;
+    }
+
+    pub fn free(&self) -> u16 {
+        self.free
+    }
+
     pub unsafe fn get(&mut self, i: usize, len: usize) -> &mut [u8] {
         unsafe { self.area.get_unchecked_mut(i * self.m..i * self.m + len) }
     }
@@ -62,6 +72,7 @@ impl Buf {
             slot.set_bid(buf_id);
             self.tail = self.tail.wrapping_add(1);
             self.advance();
+            self.free += 1;
         }
     }
 
