@@ -52,7 +52,6 @@ pub fn on_close(
         return;
     }
     c.close = true;
-    c.starved = false;
     if c.recv_s {
         c.rc += 1;
         op(
