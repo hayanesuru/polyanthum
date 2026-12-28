@@ -414,26 +414,29 @@ impl NetworkWorker {
     fn recv_multi(&mut self) {
         let mut b = self.buf.free();
         while b > 0 {
-            if let Some(user_data) = self.starved.pop_front()
-                && let Some(conn) = self.connections.get_mut(user_data as usize)
-                && conn.starved
-                && let Some(so) = conn.so.as_ref()
-            {
-                conn.rc -= 1;
-                if !conn.close {
-                    conn.rc += 1;
-                    conn.starved = false;
-                    conn.recv_s = true;
-                    op(
-                        opcode::RecvMulti::new(fd(so), self.buf.group()).build(),
-                        user_data,
-                        &mut self.backlog,
-                    );
-                    b -= 1;
-                }
-            } else {
+            let Some(user_data) = self.starved.pop_front() else {
                 break;
+            };
+            let Some(conn) = self.connections.get_mut(user_data as usize) else {
+                continue;
+            };
+            let Some(so) = conn.so.as_ref() else { continue };
+            conn.rc -= 1;
+            if conn.close {
+                self.advance(user_data);
+                continue;
             }
+            conn.starved = false;
+            if !conn.recv_s {
+                conn.rc += 1;
+                conn.recv_s = true;
+                op(
+                    opcode::RecvMulti::new(fd(so), self.buf.group()).build(),
+                    user_data,
+                    &mut self.backlog,
+                );
+            }
+            b -= 1;
         }
     }
 
@@ -540,9 +543,8 @@ fn handle_send(nw: &mut NetworkWorker, user_data: u64, result: i32) {
     }
     if result < 0 {
         if result != -libc::ECANCELED {
-            warn!("recv failed entity={user_data} {}", oserr(result));
+            warn!("send failed entity={user_data} {}", oserr(result));
         }
-        warn!("send failed entity={user_data} {}", oserr(result));
         on_close(c, &mut nw.ext, &mut nw.backlog, user_data);
     } else if result == 0 {
         c.eof = true;
