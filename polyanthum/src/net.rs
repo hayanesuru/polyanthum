@@ -380,17 +380,19 @@ impl NetworkWorker {
             && let Some(so) = c.so.as_ref()
             && !c.eof
         {
-            debug!("retrying send entity={entity}");
-            let buf = c.send.flush();
-            let n = ext(ExtOp::Send, &mut self.ext, entity);
-            op(
-                opcode::Send::new(fd(so), buf.as_ptr(), buf.len() as u32).build(),
-                n,
-                &mut self.backlog,
-            );
-            c.send_op = n;
-            c.send_s = true;
-            c.rc += 1;
+            if !c.send_s {
+                debug!("retrying send entity={entity}");
+                let buf = c.send.flush();
+                let n = ext(ExtOp::Send, &mut self.ext, entity);
+                op(
+                    opcode::Send::new(fd(so), buf.as_ptr(), buf.len() as u32).build(),
+                    n,
+                    &mut self.backlog,
+                );
+                c.send_op = n;
+                c.send_s = true;
+                c.rc += 1;
+            }
         } else if let NetworkState::Disconnect = c.conn.state
             && !c.close
         {
