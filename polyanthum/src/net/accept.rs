@@ -80,6 +80,7 @@ pub fn handle_accept(nw: &mut NetworkWorker, result: i32, flags: u32) {
         send: PacketWriter::new(Vec::new()),
         so: Some(so),
         conn: c,
+        rc: 1,
         eof: false,
         queue: 0,
         recv_s: false,
@@ -87,7 +88,7 @@ pub fn handle_accept(nw: &mut NetworkWorker, result: i32, flags: u32) {
         send_s: false,
         close_s: false,
         close: false,
-        rc: 1,
+        starved: false,
     };
     info!(
         "accept ip={}, port={}, entity={}",
