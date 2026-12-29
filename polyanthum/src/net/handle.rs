@@ -1,6 +1,8 @@
 use crate::net::{
-    NetworkState, NetworkWorker, PacketSender, configuration, handshake, login, status,
+    ConnectionAndCodec, NetworkState, NetworkWorker, PacketSender, configuration, handshake, login,
+    status,
 };
+use slab::Slab;
 
 pub trait Handler {
     fn handle(&mut self, packet: &[u8]) -> core::result::Result<(), mser::Error>;
@@ -53,8 +55,14 @@ impl Handler for configuration::Handler<'_> {
     }
 }
 
-pub fn handle_packets(nw: &mut NetworkWorker, user_data: u64, bid: u16, len: u32) {
-    let c = match nw.connections.get_mut(user_data as usize) {
+pub fn handle_packets(
+    nw: &mut NetworkWorker,
+    connections: &mut Slab<ConnectionAndCodec>,
+    user_data: u64,
+    bid: u16,
+    len: u32,
+) {
+    let c = match connections.get_mut(user_data as usize) {
         Some(x) => x,
         None => unsafe {
             nw.buf.add(bid);
@@ -159,4 +167,5 @@ pub fn handle_packets(nw: &mut NetworkWorker, user_data: u64, bid: u16, len: u32
     unsafe {
         nw.buf.add(bid);
     }
+    nw.advance(user_data, c);
 }

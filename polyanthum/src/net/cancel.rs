@@ -1,17 +1,10 @@
-use crate::net::{ConnectionAndCodec, ExtOp, NetworkWorker, ext, op, oserr};
+use crate::net::{ConnectionAndCodec, ExtOp, ext, op, oserr};
 use alloc::collections::VecDeque;
 use io_uring::{opcode, squeue};
 use slab::Slab;
 use std::net::Shutdown;
 
-pub fn handle_cancel_recv(nw: &mut NetworkWorker, user_data: u64, result: i32) {
-    let c = match nw.connections.get_mut(user_data as usize) {
-        Some(x) => x,
-        None => {
-            warn!("invalid key entity={user_data}");
-            return;
-        }
-    };
+pub fn handle_cancel_recv(c: &mut ConnectionAndCodec, user_data: u64, result: i32) {
     if result == -libc::EALREADY {
         if let Some(s) = c.so.as_mut() {
             let _ = s.shutdown(Shutdown::Both);
@@ -19,27 +12,16 @@ pub fn handle_cancel_recv(nw: &mut NetworkWorker, user_data: u64, result: i32) {
     } else if result < 0 {
         error!("cancel recv failed entity={user_data} {}", oserr(result));
     }
-
-    c.rc -= 1;
 }
 
-pub fn handle_cancel_send(nw: &mut NetworkWorker, user_data: u64, result: i32) {
-    let c = match nw.connections.get_mut(user_data as usize) {
-        Some(x) => x,
-        None => {
-            warn!("invalid key entity={user_data}");
-            return;
-        }
-    };
+pub fn handle_cancel_send(c: &mut ConnectionAndCodec, user_data: u64, result: i32) {
     if result == -libc::EALREADY {
         if let Some(s) = c.so.as_mut() {
             let _ = s.shutdown(Shutdown::Both);
         }
     } else if result < 0 {
-        error!("cancel send {}", oserr(result));
+        error!("cancel send failed entity={user_data} {}", oserr(result));
     }
-
-    c.rc -= 1;
 }
 
 pub fn on_close(
@@ -70,8 +52,8 @@ pub fn on_close(
     }
 }
 
-pub fn handle_close(nw: &mut NetworkWorker, user_data: u64, result: i32) {
-    match nw.connections.try_remove(user_data as usize) {
+pub fn handle_close(connections: &mut Slab<ConnectionAndCodec>, user_data: u64, result: i32) {
+    match connections.try_remove(user_data as usize) {
         Some(x) => x,
         None => {
             warn!("invalid key entity={user_data}");

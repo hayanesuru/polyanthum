@@ -15,6 +15,7 @@ use crate::http::has_joined::HasJoinedCallback;
 use crate::net::accept::handle_accept;
 use crate::net::buf::Buf;
 use crate::net::cancel::{handle_cancel_recv, handle_cancel_send, handle_close, on_close};
+use crate::net::handle::handle_packets;
 use crate::net::has_joined::handle_has_joined;
 use crate::net::packet::{Compressor, Decompressor, PacketReader, PacketWriter};
 use crate::rng::WyRand;
@@ -38,9 +39,11 @@ use std::time::SystemTime;
 const LISTENER: u64 = u64::MAX;
 const TICK: u64 = u64::MAX - 2;
 const EXT: u64 = 1 << (u64::BITS - 1);
+const READ_TIMEOUT: u64 = 20 * 30;
 
 pub struct NetworkHandler {
     ring: IoUring<squeue::Entry, cqueue::Entry>,
+    connections: Slab<ConnectionAndCodec>,
     nw: NetworkWorker,
 }
 
@@ -57,10 +60,9 @@ impl<'a> PacketSender<'a> {
 }
 
 pub struct NetworkWorker {
-    listener: TcpListener,
+    listener: Option<TcpListener>,
     accept_retry: bool,
     backlog: VecDeque<squeue::Entry>,
-    connections: Slab<ConnectionAndCodec>,
     buf: Buf,
     queue: VecDeque<(u64, u16, u32)>,
     starved: VecDeque<u64>,
@@ -75,6 +77,7 @@ pub struct NetworkWorker {
     next_id: u64,
     compressor: Compressor,
     decompressor: Decompressor,
+    tick: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -101,6 +104,7 @@ struct ConnectionAndCodec {
     close_s: bool,
     close: bool,
     rc: u32,
+    last_read_tick: u64,
     conn: Connection,
 }
 
@@ -194,10 +198,9 @@ impl NetworkHandler {
             }
         };
         let mut nw = NetworkWorker {
-            listener,
+            listener: Some(listener),
             accept_retry: true,
             backlog,
-            connections: Slab::with_capacity(4096),
             buf,
             ext: Slab::with_capacity(4096),
             status: String::with_capacity(128),
@@ -216,9 +219,14 @@ impl NetworkHandler {
             next_id: 0,
             queue: VecDeque::new(),
             starved: VecDeque::new(),
+            tick: 0,
         };
         status::create_status(&mut nw.status, nw.c.max_players, 0, &nw.c.motd, false);
-        Ok(Self { ring, nw })
+        Ok(Self {
+            ring,
+            nw,
+            connections: Slab::with_capacity(4096),
+        })
     }
 
     pub fn run(mut self) {
@@ -251,8 +259,10 @@ impl NetworkHandler {
                     return;
                 }
             };
-            self.nw.wait(timeout, &mut s, &mut sq, &mut cq);
-            self.nw.tick_conn();
+            self.nw
+                .wait(timeout, &mut self.connections, &mut s, &mut sq, &mut cq);
+            self.nw.tick_conn(&mut self.connections);
+            self.nw.tick += 1;
         }
     }
 }
@@ -261,6 +271,7 @@ impl NetworkWorker {
     fn wait(
         &mut self,
         timeout: Duration,
+        connections: &mut Slab<ConnectionAndCodec>,
         sub: &mut Submitter,
         sq: &mut squeue::SubmissionQueue,
         cq: &mut cqueue::CompletionQueue,
@@ -324,7 +335,7 @@ impl NetworkWorker {
                 let flags = entry.flags();
 
                 if id == LISTENER {
-                    handle_accept(self, result, flags);
+                    handle_accept(self, connections, result, flags);
                 } else if id == TICK {
                     ready = true;
                     if result == -libc::ETIME {
@@ -332,23 +343,20 @@ impl NetworkWorker {
                         warn!("tick timeout failed {}", oserr(result));
                     }
                 } else if (id & EXT) == 0 {
-                    handle_recv(self, id, flags, result);
-                    self.advance(id);
+                    handle_recv(self, connections, id, flags, result);
                 } else if let Some(&(entity, e)) = self.ext.get((id & !EXT) as usize) {
-                    self.dispatch(result, entity, e);
+                    self.dispatch(connections, result, entity, e);
                     if !cqueue::more(flags) {
                         let _ = self.ext.try_remove((id & !EXT) as usize);
                     }
-                    self.advance(entity);
                 } else {
                     warn!("invalid key {}", id & !EXT);
                 }
             }
             while let Some((entity, bid, len)) = self.queue.pop_front() {
-                handle::handle_packets(self, entity, bid, len);
-                self.advance(entity);
+                handle_packets(self, connections, entity, bid, len);
             }
-            self.recv_multi();
+            self.recv_multi(connections);
             cq.sync();
             if ready {
                 return;
@@ -356,22 +364,40 @@ impl NetworkWorker {
         }
     }
 
-    fn dispatch(&mut self, result: i32, entity: u64, e: ExtOp) {
+    fn dispatch(
+        &mut self,
+        connections: &mut Slab<ConnectionAndCodec>,
+        result: i32,
+        entity: u64,
+        e: ExtOp,
+    ) {
+        let c = match connections.get_mut(entity as usize) {
+            Some(x) => x,
+            None => {
+                warn!("invalid key entity={entity}");
+                return;
+            }
+        };
         match e {
-            ExtOp::Send => handle_send(self, entity, result),
-            ExtOp::Close => handle_close(self, entity, result),
-            ExtOp::CancelRecv => handle_cancel_recv(self, entity, result),
-            ExtOp::CancelSend => handle_cancel_send(self, entity, result),
-            ExtOp::SetSockOpt => handle_setsockopt(self, entity, result),
-            ExtOp::HasJoined => handle_has_joined(self, entity, result),
+            ExtOp::HasJoined => (),
+            ExtOp::Close => {
+                handle_close(connections, entity, result);
+                return;
+            }
+            _ => c.rc -= 1,
         }
+        match e {
+            ExtOp::Send => handle_send(self, c, entity, result),
+            ExtOp::CancelRecv => handle_cancel_recv(c, entity, result),
+            ExtOp::CancelSend => handle_cancel_send(c, entity, result),
+            ExtOp::SetSockOpt => handle_setsockopt(self, c, entity, result),
+            ExtOp::HasJoined => handle_has_joined(self, c, entity, result),
+            ExtOp::Close => {}
+        }
+        self.advance(entity, c);
     }
 
-    fn advance(&mut self, entity: u64) {
-        let c = match self.connections.get_mut(entity as usize) {
-            Some(c) => c,
-            _ => return,
-        };
+    fn advance(&mut self, entity: u64, c: &mut ConnectionAndCodec) {
         if c.eof && c.queue == 0 {
             on_close(c, &mut self.ext, &mut self.backlog, entity);
         }
@@ -410,19 +436,19 @@ impl NetworkWorker {
         }
     }
 
-    fn recv_multi(&mut self) {
+    fn recv_multi(&mut self, connections: &mut Slab<ConnectionAndCodec>) {
         let mut b = self.buf.free();
         while b > 0 {
             let Some(user_data) = self.starved.pop_front() else {
                 break;
             };
-            let Some(conn) = self.connections.get_mut(user_data as usize) else {
+            let Some(conn) = connections.get_mut(user_data as usize) else {
                 continue;
             };
             let Some(so) = conn.so.as_ref() else { continue };
             conn.rc -= 1;
             if conn.close {
-                self.advance(user_data);
+                self.advance(user_data, conn);
                 continue;
             }
             conn.starved = false;
@@ -439,29 +465,42 @@ impl NetworkWorker {
         }
     }
 
-    fn tick_conn(&mut self) {
-        for (user_data, conn2) in &mut self.connections {
-            let conn = &mut conn2.conn;
-            let _ = user_data;
-            let _ = conn;
+    fn tick_conn(&mut self, connections: &mut Slab<ConnectionAndCodec>) {
+        for (user_data, c) in connections.iter_mut() {
+            if c.close {
+                continue;
+            }
+            if c.last_read_tick + READ_TIMEOUT < self.tick {
+                on_close(c, &mut self.ext, &mut self.backlog, user_data as u64);
+                self.advance(user_data as u64, c);
+                continue;
+            }
         }
     }
 }
 
 fn accept(nw: &mut NetworkWorker) {
-    op(
-        opcode::AcceptMulti::new(Fd(nw.listener.as_raw_fd())).build(),
-        LISTENER,
-        &mut nw.backlog,
-    )
+    if let Some(listener) = &nw.listener {
+        op(
+            opcode::AcceptMulti::new(Fd(listener.as_raw_fd())).build(),
+            LISTENER,
+            &mut nw.backlog,
+        )
+    }
 }
 
-fn handle_recv(nw: &mut NetworkWorker, user_data: u64, flags: u32, result: i32) {
+fn handle_recv(
+    nw: &mut NetworkWorker,
+    connections: &mut Slab<ConnectionAndCodec>,
+    user_data: u64,
+    flags: u32,
+    result: i32,
+) {
     let bid = cqueue::buffer_select(flags);
     if bid.is_some() {
         nw.buf.take();
     }
-    let c = match nw.connections.get_mut(user_data as usize) {
+    let c = match connections.get_mut(user_data as usize) {
         Some(x) => x,
         None => match bid {
             Some(group) => unsafe {
@@ -479,10 +518,11 @@ fn handle_recv(nw: &mut NetworkWorker, user_data: u64, flags: u32, result: i32) 
         c.recv_s = false;
     }
     if let Some(group) = bid {
-        if result > 0 {
+        if result > 0 && !c.close {
             c.rc += 1;
             c.queue += 1;
             nw.queue.push_back((user_data, group, result as u32));
+            c.last_read_tick = nw.tick;
         } else {
             unsafe {
                 nw.buf.add(group);
@@ -490,6 +530,7 @@ fn handle_recv(nw: &mut NetworkWorker, user_data: u64, flags: u32, result: i32) 
         }
     }
     if c.close {
+        nw.advance(user_data, c);
         return;
     }
     if result == -libc::ENOBUFS {
@@ -508,34 +549,24 @@ fn handle_recv(nw: &mut NetworkWorker, user_data: u64, flags: u32, result: i32) 
         c.starved = true;
         nw.starved.push_back(user_data);
     }
+    nw.advance(user_data, c);
 }
 
-fn handle_setsockopt(nw: &mut NetworkWorker, user_data: u64, result: i32) {
+fn handle_setsockopt(
+    nw: &mut NetworkWorker,
+    c: &mut ConnectionAndCodec,
+    user_data: u64,
+    result: i32,
+) {
     if result < 0 {
         debug!("failed to set tcp_nodelay=1 {}", oserr(result));
     }
-    let conn = match nw.connections.get_mut(user_data as usize) {
-        Some(x) => x,
-        None => {
-            warn!("invalid key entity={user_data}");
-            return;
-        }
-    };
-    conn.rc -= 1;
-    conn.rc += 1;
-    conn.starved = true;
+    c.rc += 1;
+    c.starved = true;
     nw.starved.push_back(user_data);
 }
 
-fn handle_send(nw: &mut NetworkWorker, user_data: u64, result: i32) {
-    let c = match nw.connections.get_mut(user_data as usize) {
-        Some(x) => x,
-        None => {
-            warn!("invalid key entity={user_data}");
-            return;
-        }
-    };
-    c.rc -= 1;
+fn handle_send(nw: &mut NetworkWorker, c: &mut ConnectionAndCodec, user_data: u64, result: i32) {
     c.send_s = false;
     if c.close {
         return;
