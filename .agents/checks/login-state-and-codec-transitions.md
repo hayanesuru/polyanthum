@@ -22,15 +22,22 @@ early or too late desyncs the stream. Changes to these handlers and to
    `login_acknowledged` only in `LoginState::Switch`. A packet that arrives in
    another state must write `LoginDisconnect` and set
    `NetworkState::Disconnect` (or, for packets that are deliberately ignored,
-   not change state or send a reply). Advance the state only after the response
-   for the current step has been written, and only the session-server callback
-   completes `LoginState::Auth`.
+   not change state or send a reply). State may change within a handler before
+   its response is written, since `PacketReader::read` cannot dispatch another
+   packet until the handler returns; what matters is that the response for the
+   old state is written before that handler returns and no packet is handled in
+   the new state until then. For example, offline `hello` writes
+   `LoginCompression`/`LoginFinished` and sets `Switch`, online `hello` writes
+   `Hello` and sets `Key`, and only the session-server callback completes
+   `LoginState::Auth`.
 2. **Compression is announced before it is used.** When
    `network_compression_threshold >= 0`, write `LoginCompression` while the
-   connection is still uncompressed, then enable compression on both the writer
-   and the reader before writing any further packet (`LoginFinished`). This
-   applies to both the offline path in `login.rs` and the online path in
-   `has_joined.rs`. A frame decoded by `PacketReader` must be passed to the
+   connection is still uncompressed, then enable writer compression before
+   writing the next outgoing packet (`LoginFinished`), and enable reader
+   compression before decoding the next compressed frame. Offline login sets
+   the deferred `enable_compress` flag that `handle_packets` applies after
+   `c.recv.read` returns; the online callback enables both codecs directly.
+   A frame decoded by `PacketReader` must be passed to the
    handler limited to the declared uncompressed length
    (`&mut self.scratch[..uncompressed]`), not the whole reusable `scratch`
    buffer, or stale bytes from a previous frame leak into the packet.

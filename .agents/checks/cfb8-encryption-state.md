@@ -13,11 +13,13 @@ feature, and the portable fallback. A single wrong feedback byte desyncs the
 rest of the stream and the client silently drops the connection. Changes to
 `cfb8.rs` must keep all of these:
 
-1. **`decode` is the exact inverse of `encode`.** For any key, IV and input
-   length (including inputs split across several calls), `encode` followed by
-   `decode` returns the original bytes and leaves the IV unchanged. The IV
-   passed in must be updated in place to the feedback state after the last
-   byte, because `PacketReader`/`PacketWriter` keep it across packets.
+1. **`decode` is the exact inverse of `encode`.** For any key and input
+   length (including inputs split across several calls), `encode` and `decode`
+   starting from separate copies of the same initial IV must recover the
+   original bytes and finish with identical IVs. Each IV must be updated in
+   place to the feedback state after the last byte, because
+   `PacketReader`/`PacketWriter` keep it across packets; for non-empty input
+   that final state is generally not the initial IV.
 2. **The feedback byte is the ciphertext.** For each byte, the keystream byte
    is the first byte of `AES(key, state)`. Encoding XORs the plaintext with it
    and appends the resulting ciphertext byte to the state (shift the 16-byte
@@ -35,8 +37,10 @@ rest of the stream and the client silently drops the connection. Changes to
    the round constants, S-box use, or the AES key schedule without updating
    both paths and testing a known-answer vector.
 
-A round-trip test for both paths, or a known-answer test from the Minecraft
-protocol, is the preferred way to show they still agree.
+A round-trip test checks that each path recovers its own plaintext. To show the
+two implementations agree, compare ciphertext and final IVs from both paths for
+the same inputs, or run the same known-answer vectors against both builds; a
+self-round-trip in each build does not compare their outputs.
 
 ## Example
 

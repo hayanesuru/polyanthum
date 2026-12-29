@@ -26,8 +26,12 @@ connection handlers must keep all of these:
    Submitting `Send` sets `send_s`, `send_op` and increments `rc`; submitting
    `RecvMulti` sets `recv_s` and increments `rc`; queuing a received buffer
    increments `rc` and `queue`; a starved retry increments `rc` and pushes to
-   `nw.starved`; `ext` operations other than `HasJoined` increment `rc`. Each
-   completion clears its flag and decrements `rc`: `send_s` in `handle_send`,
+   `nw.starved`; `ext` operations that delay closure (`Send`, `CancelRecv`,
+   `CancelSend`, `SetSockOpt`) hold one `rc` reference. `Close` is terminal:
+   `advance` submits it only after `rc == 0`, and its completion removes the
+   connection instead of decrementing `rc`. `HasJoined` is weak and holds no
+   reference. Each counted completion clears its flag and decrements `rc`:
+   `send_s` in `handle_send`,
    `recv_s` only when `!cqueue::more(flags)` in `handle_recv`, `queue` in
    `handle_packets`, and the retry reference in `recv_multi`. A reference that
    is never released keeps `rc != 0`, so `advance` never submits `Close`.
@@ -45,11 +49,13 @@ connection handlers must keep all of these:
    rather than queueing it. Submit `Close` only once in `advance`, when
    `c.close && !c.close_s && c.rc == 0`, and never close the descriptor while
    an operation still uses it.
-4. **Errors end in a defined state.** A negative result either calls `on_close`
-   or re-arms the operation on a later tick (via `nw.starved` or the accept
-   retry). It must not retry in a tight loop, and it must not leave the
-   operation marked as running (`send_s`/`recv_s` cleared). `-ECANCELED` after
-   close is expected; other errors must still close the connection.
+4. **Errors end in a defined state.** Fatal send and receive errors call
+   `on_close`. Recoverable results re-arm later instead of closing: `-ENOBUFS`
+   is queued in `nw.starved` for another receive attempt, transient accept
+   errors set `nw.accept_retry`, and a failed `SetSockOpt` only logs and still
+   schedules the first receive. Retries must not run in a tight loop, and a
+   completion must clear the operation's flag (`send_s`/`recv_s`) before any
+   re-arm. `-ECANCELED` after close is expected.
 
 If one of these breaks, the result is use-after-free or corrupted packets on
 the wire, or sockets and connection entries that a stalled peer can keep alive
