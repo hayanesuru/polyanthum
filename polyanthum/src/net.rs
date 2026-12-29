@@ -530,6 +530,7 @@ fn handle_recv(
         }
     }
     if c.close {
+        nw.advance(user_data, c);
         return;
     }
     if result == -libc::ENOBUFS {
