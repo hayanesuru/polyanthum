@@ -4,10 +4,16 @@ use crate::net::{
 };
 use core::net::{Ipv6Addr, SocketAddr};
 use io_uring::{cqueue, opcode};
+use slab::Slab;
 use std::net::TcpStream;
 use std::os::fd::FromRawFd;
 
-pub fn handle_accept(nw: &mut NetworkWorker, result: i32, flags: u32) {
+pub fn handle_accept(
+    nw: &mut NetworkWorker,
+    connections: &mut Slab<ConnectionAndCodec>,
+    result: i32,
+    flags: u32,
+) {
     if !cqueue::more(flags) {
         if result >= 0 {
             accept(nw);
@@ -50,7 +56,7 @@ pub fn handle_accept(nw: &mut NetworkWorker, result: i32, flags: u32) {
         }
     };
 
-    let entry = nw.connections.vacant_entry();
+    let entry = connections.vacant_entry();
     let k = entry.key() as u64;
     const VAL: libc::c_int = 1;
     op(

@@ -1,4 +1,6 @@
-use crate::net::{LoginState, NetworkState, NetworkWorker, PacketSender, oserr};
+use crate::net::{
+    ConnectionAndCodec, LoginState, NetworkState, NetworkWorker, PacketSender, oserr,
+};
 use alloc::sync::Arc;
 use haya_collection::List;
 use haya_protocol::ComponentJson;
@@ -8,15 +10,13 @@ use haya_protocol::profile::{
 };
 use mser::Utf8;
 
-pub fn handle_has_joined(nw: &mut NetworkWorker, user_data: u64, result: i32) {
+pub fn handle_has_joined(
+    nw: &mut NetworkWorker,
+    c: &mut ConnectionAndCodec,
+    user_data: u64,
+    result: i32,
+) {
     info!("handle_has_joined");
-    let c = match nw.connections.get_mut(user_data as usize) {
-        Some(x) => x,
-        None => {
-            warn!("invalid key entity={user_data}");
-            return;
-        }
-    };
     let mut w = PacketSender {
         w: &mut c.send,
         c: &mut nw.compressor,
