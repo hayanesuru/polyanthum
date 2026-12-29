@@ -7,36 +7,55 @@ files:
 # io_uring operations must keep their memory valid and stop at close
 
 `polyanthum` handles connections with io_uring. Each submitted operation
-(`Send`, `RecvMulti`, `AsyncCancel`, `Close`, and the `ext` slab entries for
-work that runs off the ring, such as `HasJoined`) is still in progress until
-its completion arrives. Changes to the connection handlers must keep all of
-these:
+(`Send`, `RecvMulti`, `AsyncCancel`, `Close`, `SetSockOpt`, and the `ext` slab
+entries for work that runs off the ring, such as `HasJoined`) is still in
+progress until its completion arrives. A connection is removed from the
+`connections` slab only when its `Close` completion is handled. Changes to the
+connection handlers must keep all of these:
 
 1. **Memory handed to an in-flight operation is not moved, changed or
    freed.** A `Send` points directly into `PacketWriter`'s buffer. While
-   `conn.send_op` is set, nothing may reallocate or overwrite that buffer. New
-   packets go to `next`, and `flush()` is called only when
-   `conn.send_op.is_none()`. The same goes for buffer-ring entries:
-   return them with `nw.buf.add`/`advance` only after their bytes are used.
-2. **Each submission records its operation, and each completion clears it.**
-   When you submit, set `conn.send_op`/`conn.recv_op` to the user data used.
-   When a completion arrives, clear it (for multishot recv, only when
-   `!cqueue::more(flags)`). A `send_op`/`recv_op` that is never cleared
-   keeps `want_close` false, so the socket is never closed. Separately,
-   remove every `ext` slab entry when its completion is handled, and also
-   when the work is never submitted (for example, if sending to the HTTP
-   thread fails). `want_close` does not look at `ext`, so a forgotten entry
-   does not block closing; it leaks slab storage for the life of the worker.
-3. **No new I/O after closing begins.** Once `conn.state` is
-   `NetworkState::Close`, `on_close` has already cancelled outstanding
-   operations. Do not submit a replacement `Send` or `RecvMulti` (guard on
-   `!closing` as well as `conn.so`). Close the socket only through `on_close`
-   once no recv or send is outstanding. Do not close the socket while an
-   operation still uses its descriptor.
-4. **Errors end in a defined state.** A negative result either moves the
-   connection to `Close` or re-arms the operation on a later tick. It must not
-   retry in a tight loop, and it must not leave the operation marked as
-   running.
+   `c.send_s` is set, nothing may reallocate or overwrite that buffer. New
+   packets go to `next`, and `advance` calls `flush()` only when `!c.send_s`.
+   The same goes for buffer-ring entries: take the buffer when its completion
+   arrives (`nw.buf.take()` on `buffer_select`), keep `(entity, bid, len)` in
+   `nw.queue` until `handle_packets` has read it, and return it with
+   `nw.buf.add` only after those bytes are used, including when the connection
+   is gone.
+2. **Every in-flight operation and queued job owns one `rc` reference.**
+   Submitting `Send` sets `send_s`, `send_op` and increments `rc`; submitting
+   `RecvMulti` sets `recv_s` and increments `rc`; queuing a received buffer
+   increments `rc` and `queue`; a starved retry increments `rc` and pushes to
+   `nw.starved`; `ext` operations that delay closure (`Send`, `CancelRecv`,
+   `CancelSend`, `SetSockOpt`) hold one `rc` reference. `Close` is terminal:
+   `advance` submits it only after `rc == 0`, and its completion removes the
+   connection instead of decrementing `rc`. `HasJoined` is weak and holds no
+   reference. Each counted completion clears its flag and decrements `rc`:
+   `send_s` in `handle_send`,
+   `recv_s` only when `!cqueue::more(flags)` in `handle_recv`, `queue` in
+   `handle_packets`, and the retry reference in `recv_multi`. A reference that
+   is never released keeps `rc != 0`, so `advance` never submits `Close`.
+   Separately, remove every `ext` slab entry when its completion is handled
+   (in `wait`, after `!cqueue::more(flags)`) and also when the work is never
+   submitted, for example if sending to the HTTP thread fails in `login.rs`.
+   `ext` does not count toward `rc`; a forgotten entry leaks slab storage for
+   the life of the worker.
+3. **No new I/O after closing begins.** `on_close` sets `c.close` and cancels
+   outstanding `recv_s`/`send_s` operations with `AsyncCancel`, incrementing
+   `rc` for each cancel. After that, do not submit a replacement `Send` or
+   `RecvMulti`: `advance` guards on `!c.close`, `recv_multi` skips a closed
+   connection and calls `advance`, `handle_recv` returns after `advance` when
+   closed, and `handle_send` returns before retrying. Discard late receive data
+   rather than queueing it. Submit `Close` only once in `advance`, when
+   `c.close && !c.close_s && c.rc == 0`, and never close the descriptor while
+   an operation still uses it.
+4. **Errors end in a defined state.** Fatal send and receive errors call
+   `on_close`. Recoverable results re-arm later instead of closing: `-ENOBUFS`
+   is queued in `nw.starved` for another receive attempt, transient accept
+   errors set `nw.accept_retry`, and a failed `SetSockOpt` only logs and still
+   schedules the first receive. Retries must not run in a tight loop, and a
+   completion must clear the operation's flag (`send_s`/`recv_s`) before any
+   re-arm. `-ECANCELED` after close is expected.
 
 If one of these breaks, the result is use-after-free or corrupted packets on
 the wire, or sockets and connection entries that a stalled peer can keep alive
@@ -44,30 +63,38 @@ forever.
 
 ## Example
 
-Incorrect: a successful send that finishes after closing begins re-submits
-under a new ID that `on_close` never cancels.
+Incorrect: submitting a second `Send` while one is pending, or after `on_close`
+has cancelled the first, reuses or mutates the buffer that the in-flight send
+points into.
 
 ```rust
-} else if let Some(so) = conn.so.as_ref() {
-    conn.send.on_write(result as usize);
-    if !conn.send.is_empty() {
-        let buf = conn.send.flush();
-        let n = ext(ExtOp::Send, &mut nw.ext, user_data);
-        // submit Send ...
-        conn.send_op = OpData::new(n);
-    }
+if !c.send.is_empty() {
+    let buf = c.send.flush();
+    let n = ext(ExtOp::Send, &mut self.ext, entity);
+    // submit Send ...
+    c.send_op = n;
 }
 ```
 
-Correct (current `handle_send`):
+Correct (current `advance`):
 
 ```rust
-let closing = NetworkState::Close == conn.state;
-// ...
-} else if !closing && let Some(so) = conn.so.as_ref() {
-    // same as above
-}
-if let NetworkState::Close = conn.state {
-    on_close(closing, conn, &mut nw.ext, &mut nw.backlog, sq, user_data);
+if !c.close
+    && !c.send.is_empty()
+    && let Some(so) = c.so.as_ref()
+    && !c.eof
+{
+    if !c.send_s {
+        let buf = c.send.flush();
+        let n = ext(ExtOp::Send, &mut self.ext, entity);
+        op(
+            opcode::Send::new(fd(so), buf.as_ptr(), buf.len() as u32).build(),
+            n,
+            &mut self.backlog,
+        );
+        c.send_op = n;
+        c.send_s = true;
+        c.rc += 1;
+    }
 }
 ```
