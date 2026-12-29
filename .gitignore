@@ -1,3 +1,4 @@
 /target
 /.vscode
 /polyanthum.ini
+/minecraft_data/generated/** linguist-generated
