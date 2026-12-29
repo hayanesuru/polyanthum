@@ -81,6 +81,7 @@ pub fn handle_accept(nw: &mut NetworkWorker, result: i32, flags: u32) {
         so: Some(so),
         conn: c,
         rc: 1,
+        last_read_tick: nw.tick,
         eof: false,
         queue: 0,
         recv_s: false,

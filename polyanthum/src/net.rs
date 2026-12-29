@@ -38,6 +38,7 @@ use std::time::SystemTime;
 const LISTENER: u64 = u64::MAX;
 const TICK: u64 = u64::MAX - 2;
 const EXT: u64 = 1 << (u64::BITS - 1);
+const READ_TIMEOUT: u64 = 20 * 30;
 
 pub struct NetworkHandler {
     ring: IoUring<squeue::Entry, cqueue::Entry>,
@@ -57,7 +58,7 @@ impl<'a> PacketSender<'a> {
 }
 
 pub struct NetworkWorker {
-    listener: TcpListener,
+    listener: Option<TcpListener>,
     accept_retry: bool,
     backlog: VecDeque<squeue::Entry>,
     connections: Slab<ConnectionAndCodec>,
@@ -75,6 +76,7 @@ pub struct NetworkWorker {
     next_id: u64,
     compressor: Compressor,
     decompressor: Decompressor,
+    tick: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -101,6 +103,7 @@ struct ConnectionAndCodec {
     close_s: bool,
     close: bool,
     rc: u32,
+    last_read_tick: u64,
     conn: Connection,
 }
 
@@ -194,7 +197,7 @@ impl NetworkHandler {
             }
         };
         let mut nw = NetworkWorker {
-            listener,
+            listener: Some(listener),
             accept_retry: true,
             backlog,
             connections: Slab::with_capacity(4096),
@@ -216,6 +219,7 @@ impl NetworkHandler {
             next_id: 0,
             queue: VecDeque::new(),
             starved: VecDeque::new(),
+            tick: 0,
         };
         status::create_status(&mut nw.status, nw.c.max_players, 0, &nw.c.motd, false);
         Ok(Self { ring, nw })
@@ -253,6 +257,7 @@ impl NetworkHandler {
             };
             self.nw.wait(timeout, &mut s, &mut sq, &mut cq);
             self.nw.tick_conn();
+            self.nw.tick += 1;
         }
     }
 }
@@ -440,20 +445,27 @@ impl NetworkWorker {
     }
 
     fn tick_conn(&mut self) {
-        for (user_data, conn2) in &mut self.connections {
-            let conn = &mut conn2.conn;
-            let _ = user_data;
-            let _ = conn;
+        for (user_data, c) in &mut self.connections {
+            if c.close {
+                continue;
+            }
+            if c.last_read_tick + READ_TIMEOUT < self.tick {
+                on_close(c, &mut self.ext, &mut self.backlog, user_data as u64);
+                self.advance(user_data as u64);
+                return;
+            }
         }
     }
 }
 
 fn accept(nw: &mut NetworkWorker) {
-    op(
-        opcode::AcceptMulti::new(Fd(nw.listener.as_raw_fd())).build(),
-        LISTENER,
-        &mut nw.backlog,
-    )
+    if let Some(listener) = &nw.listener {
+        op(
+            opcode::AcceptMulti::new(Fd(listener.as_raw_fd())).build(),
+            LISTENER,
+            &mut nw.backlog,
+        )
+    }
 }
 
 fn handle_recv(nw: &mut NetworkWorker, user_data: u64, flags: u32, result: i32) {
@@ -483,6 +495,7 @@ fn handle_recv(nw: &mut NetworkWorker, user_data: u64, flags: u32, result: i32) 
             c.rc += 1;
             c.queue += 1;
             nw.queue.push_back((user_data, group, result as u32));
+            c.last_read_tick = nw.tick;
         } else {
             unsafe {
                 nw.buf.add(group);
