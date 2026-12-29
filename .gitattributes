@@ -3,3 +3,4 @@
 *.toml          eol=lf text diff=toml
 *.md            eol=lf text diff=markdown
 Cargo.lock      eol=lf text diff=toml
+/minecraft_data/generated/** linguist-generated
