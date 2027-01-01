@@ -1,4 +1,4 @@
-;entity_type_height;u32+rle;a1
+;entity_type_height;u32+rle;a3
 ~2 3f100000
 3f19999a
 3f000000
@@ -49,6 +49,7 @@
 3e800000
 3f333333
 3f000000
+3ff9999a
 3f333333
 ~2 40800000
 41400000
@@ -59,7 +60,9 @@
 3fb33333
 3f333333
 3fcccccd
-~2 3ff9999a
+3ff9999a
+3e800000
+3ff9999a
 0
 402ccccd
 3e800000
@@ -138,7 +141,7 @@
 ~2 3ff9999a
 3fe66666
 3e800000
-;entity_type_width;u32+rle;a1
+;entity_type_width;u32+rle;a3
 ~2 3fb00000
 3eb33333
 40c00000
@@ -187,6 +190,7 @@
 3e800000
 3f19999a
 3f000000
+3f19999a
 3f7ae148
 ~2 40800000
 40666666
@@ -197,7 +201,9 @@
 3fb2c000
 3f7ae148
 3fb2c000
-~2 3f19999a
+3f19999a
+3e800000
+3f19999a
 0
 3fb33333
 3e800000
@@ -273,5 +279,5 @@
 3f600000
 ~3 3f19999a
 3e800000
-;entity_type_fixed;u32+rle;a1
-~a1 0
+;entity_type_fixed;u32+rle;a3
+~a3 0

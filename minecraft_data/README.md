@@ -1,7 +1,7 @@
 # minecraft_data
 
 minecraft version:
-`26.3`
+`26.4.1`
 
 # Usage
 

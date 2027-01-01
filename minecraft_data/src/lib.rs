@@ -534,7 +534,7 @@ impl fluid_state {
     #[inline]
     #[must_use]
     pub const fn falling(self) -> bool {
-        unsafe { *FLUID_STATE_FALLING.as_ptr().add(self.0 as usize) == 1 }
+        matches!(self, Self::lava_8 | Self::water_8)
     }
 
     #[inline]
