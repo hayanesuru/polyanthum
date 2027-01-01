@@ -256,11 +256,6 @@ fn fluid_state(
     list(w, (&mut iter).take(size).map(parse_u32));
     *w += ";\n";
 
-    let (_, size, _) = head(iter.next(), "fluid_state_falling");
-    list_ty(w, "FLUID_STATE_FALLING", Repr::U8, size);
-    list(w, (&mut iter).take(size).map(parse_u32));
-    *w += ";\n";
-
     let (_, size, _) = head(iter.next(), "fluid_state_to_fluid");
     list_ty(w, "FLUID_STATE_TO_FLUID", Repr::U8, size);
     list(w, (&mut iter).take(size).map(parse_u32));
